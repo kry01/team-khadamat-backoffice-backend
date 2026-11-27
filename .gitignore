@@ -1,0 +1,39 @@
+# Maven
+target/
+build/
+
+# IDE
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+.vscode/
+
+# Logs
+*.log
+logs/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Sensitive configuration
+application.properties
+application-dev.properties
+application-prod.properties
+/src/main/resources/application.properties
+
+# SSL certificates and private keys
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
