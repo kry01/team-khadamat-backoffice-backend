@@ -1,0 +1,62 @@
+package ma.gov.finances.fos.backendprestation.pret.model;
+
+import jakarta.persistence.*;
+import lombok.Data;
+import org.hibernate.annotations.Nationalized;
+
+@Entity
+@Data
+@Table(name = "pret_regle_eligibilite", schema = "dbo")
+public class PretRegleEligibilite {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(name = "version_id", nullable = false)
+    private Long versionId;
+
+    @Column(name = "code", length = 60, nullable = false)
+    private String code;
+
+    @Column(name = "type_regle", length = 50, nullable = false)
+    private String ruleType;
+
+    @Nationalized
+    @Column(name = "libelle", length = 300, nullable = false)
+    private String label;
+
+    @Nationalized
+    @Column(name = "libelle_ar", length = 300)
+    private String labelAr;
+
+    @Column(name = "population_cible", length = 20, nullable = false)
+    private String targetPopulation = "ALL";
+
+    @Column(name = "operateur", length = 20, nullable = false)
+    private String operator = "GTE";
+
+    @Nationalized
+    @Column(name = "valeur_reference", length = 300)
+    private String referenceValue;
+
+    @Nationalized
+    @Column(name = "parametres", columnDefinition = "NVARCHAR(MAX)")
+    private String parametersJson;
+
+    @Column(name = "effet", length = 20, nullable = false)
+    private String effect = "BLOQUANT";
+
+    @Nationalized
+    @Column(name = "message_refus", length = 500)
+    private String failureMessage;
+
+    @Nationalized
+    @Column(name = "message_refus_ar", length = 500)
+    private String failureMessageAr;
+
+    @Column(name = "ordre", nullable = false)
+    private Integer displayOrder = 1;
+
+    @Column(name = "actif", nullable = false)
+    private boolean active = true;
+}

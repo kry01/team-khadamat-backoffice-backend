@@ -1,0 +1,540 @@
+package ma.gov.finances.fos.backendprestation.pret.service;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import ma.gov.finances.fos.backendprestation.pret.dto.PretBackofficeDtos.*;
+import ma.gov.finances.fos.backendprestation.pret.exception.PretApiException;
+import ma.gov.finances.fos.backendprestation.pret.model.*;
+import ma.gov.finances.fos.backendprestation.pret.repository.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.*;
+
+@Component
+public class PretParametricConfigHelper {
+
+    private final PretPrestationVersionRepository versions;
+    private final PretPlageMontantRepository ranges;
+    private final PretOptionRemboursementRepository repayments;
+    private final PretChargePrestationRepository charges;
+    private final PretParametrePrestationRepository parameters;
+    private final PretRegleEligibiliteRepository rules;
+    private final PretPieceJustificativeRepository documents;
+    private final PretEtapeParcoursFrontRepository frontSteps;
+    private final PretWorkflowEtapeRepository workflowSteps;
+    private final ObjectMapper mapper;
+
+    public PretParametricConfigHelper(
+            PretPrestationVersionRepository versions,
+            PretPlageMontantRepository ranges,
+            PretOptionRemboursementRepository repayments,
+            PretChargePrestationRepository charges,
+            PretParametrePrestationRepository parameters,
+            PretRegleEligibiliteRepository rules,
+            PretPieceJustificativeRepository documents,
+            PretEtapeParcoursFrontRepository frontSteps,
+            PretWorkflowEtapeRepository workflowSteps,
+            ObjectMapper mapper
+    ) {
+        this.versions = versions;
+        this.ranges = ranges;
+        this.repayments = repayments;
+        this.charges = charges;
+        this.parameters = parameters;
+        this.rules = rules;
+        this.documents = documents;
+        this.frontSteps = frontSteps;
+        this.workflowSteps = workflowSteps;
+        this.mapper = mapper;
+    }
+
+    public ParametricConfigDto defaultTemplateConfig(String label, String description) {
+        return new ParametricConfigDto(
+                label != null ? label : "",
+                null,
+                null,
+                null,
+                description,
+                null,
+                "0",
+                null,
+                true,
+                List.of("ENVOYE"),
+                List.of(),
+                List.of(
+                        new RangeItem(null, "Formule standard", null, null, null, "10000", "50000", "5000", 3, 1)
+                ),
+                List.of(
+                        new RepaymentItem(null, "ACTIVE", "PRIME", 1, 18, "BIMONTHLY", null, null, null),
+                        new RepaymentItem(null, "RETIRED", "PENSION", 1, 36, "MONTHLY", null, null, null)
+                ),
+                List.of(),
+                List.of(),
+                List.of(
+                        new RuleItem(null, "STATUT_REGULIER", "MEMBER_STATUS_REGULAR", "Situation administrative régulière", null, "ALL", "EQ", "ACTIVE", "BLOQUANT", "Votre situation administrative doit être régulière.", null, 1, true),
+                        new RuleItem(null, "RIB_OBLIGATOIRE", "VERIFIED_RIB_REQUIRED", "RIB adhérent renseigné", null, "ALL", "EXISTS", "true", "BLOQUANT", "Veuillez renseigner votre RIB avant de soumettre.", null, 2, true),
+                        new RuleItem(null, "QC_MIN", "QUOTITE_MIN_REMAINING", "Quotité cessible minimale après échéance", null, "ALL", "GT", "1500", "BLOQUANT", "La quotité cessible restante doit dépasser 1 500 DH.", null, 3, true)
+                ),
+                List.of(),
+                List.of(
+                        new WizardStepItem(null, "AMOUNT_DURATION", "AMOUNT_DURATION", "Montant & Durée", null, "Sélectionnez le montant souhaité et la durée de remboursement.", null, null, null, true, 1, "ALL", true),
+                        new WizardStepItem(null, "RIB_VALIDATION", "RIB_VALIDATION", "Confirmation du RIB", null, "Vérifiez votre RIB pour le virement.", null, null, null, true, 2, "ALL", true),
+                        new WizardStepItem(null, "CONTACT_VALIDATION", "CONTACT_VALIDATION", "Coordonnées personnelles", null, "Vérifiez votre e-mail, téléphone et adresse.", null, null, null, true, 3, "ALL", true),
+                        new WizardStepItem(null, "SUMMARY_AMORTIZATION", "SUMMARY_AMORTIZATION", "Récapitulatif & Échéances", null, "Vérifiez le détail de votre demande avant confirmation.", null, null, null, true, 4, "ALL", true),
+                        new WizardStepItem(null, "CONSENT_DEDUCTION", "CONSENT_DEDUCTION", "Autorisation de prélèvement", null, null, null, "J’autorise la Fondation à procéder aux prélèvements des échéances de cette prestation.", null, true, 5, "ALL", true)
+                ),
+                List.of(
+                        new WorkflowStepItem(null, "ENVOYE", "Envoyé", "Demande envoyée", null, "Votre demande a bien été transmise.", null, 1, "CASE_MANAGER", "WAIT", 5, "ALL", "neutral", true, false, List.of(
+                                new TransitionItem("VALIDER_METIER", "Valider (Métier)", "VALIDE_METIER", "business:approve", false, false),
+                                new TransitionItem("REJETER", "Rejeter le dossier", "REJETE", "business:approve", true, true)
+                        )),
+                        new WorkflowStepItem(null, "VALIDE_METIER", "Validé métier", "Dossier validé par le métier", null, "Votre dossier a été validé par le service métier.", null, 2, "DAF_VALIDATOR", "WAIT", 5, "ALL", "neutral", false, false, List.of(
+                                new TransitionItem("VISER_DAF", "Accorder le visa DAF", "VISE_DAF", "finance:approve", false, false),
+                                new TransitionItem("RETOUR_METIER", "Retourner au métier", "ENVOYE", "finance:return", false, true)
+                        )),
+                        new WorkflowStepItem(null, "VISE_DAF", "Visé DAF", "Validé par la DAF", null, "Ordre de virement en cours de préparation.", null, 3, "DAF_VALIDATOR", "WAIT", 3, "ALL", "success", false, false, List.of(
+                                new TransitionItem("GENERER_OV", "Générer l’ordre de virement", "VIRE", "transfers:write", false, false)
+                        )),
+                        new WorkflowStepItem(null, "VIRE", "Viré", "Virement effectué", null, "Le montant a été viré sur votre compte.", null, 4, "DAF_VALIDATOR", "NONE", null, "ALL", "success", false, true, List.of()),
+                        new WorkflowStepItem(null, "REJETE", "Rejeté", "Demande refusée", null, "Votre demande n’a pas pu être acceptée.", null, 5, "CASE_MANAGER", "NONE", null, "ALL", "danger", false, true, List.of())
+                )
+        );
+    }
+
+    public ParametricConfigDto readTemplateConfig(String json, String fallbackLabel, String fallbackDesc) {
+        if (json == null || json.isBlank()) {
+            return defaultTemplateConfig(fallbackLabel, fallbackDesc);
+        }
+        try {
+            ParametricConfigDto parsed = mapper.readValue(json, ParametricConfigDto.class);
+            return normalizeConfig(parsed);
+        } catch (Exception e) {
+            return defaultTemplateConfig(fallbackLabel, fallbackDesc);
+        }
+    }
+
+    public String writeTemplateConfig(ParametricConfigDto cfg) {
+        try {
+            return mapper.writeValueAsString(normalizeConfig(cfg));
+        } catch (Exception e) {
+            throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_CONFIG_JSON", "Configuration paramétrique invalide.");
+        }
+    }
+
+    public ParametricConfigDto normalizeConfig(ParametricConfigDto c) {
+        if (c == null) return defaultTemplateConfig("", null);
+        return new ParametricConfigDto(
+                c.campaignTitle() != null ? c.campaignTitle() : "",
+                c.campaignTitleAr(),
+                c.startDate(),
+                c.endDate(),
+                c.description(),
+                c.descriptionAr(),
+                c.annualRate() != null && !c.annualRate().isBlank() ? c.annualRate() : "0",
+                c.budget() != null && !c.budget().isBlank() ? c.budget() : null,
+                c.allowWithdrawal(),
+                c.withdrawalStatuses() != null && !c.withdrawalStatuses().isEmpty() ? c.withdrawalStatuses() : List.of("ENVOYE"),
+                c.advantages() != null ? c.advantages() : List.of(),
+                c.amountRanges() != null ? c.amountRanges() : List.of(),
+                c.repaymentOptions() != null ? c.repaymentOptions() : List.of(),
+                c.charges() != null ? c.charges() : List.of(),
+                c.customParameters() != null ? c.customParameters() : List.of(),
+                c.eligibilityRules() != null ? c.eligibilityRules() : List.of(),
+                c.requiredDocuments() != null ? c.requiredDocuments() : List.of(),
+                c.frontSteps() != null ? c.frontSteps() : List.of(),
+                c.workflowSteps() != null ? c.workflowSteps() : List.of()
+        );
+    }
+
+    /** Deep-writes a ParametricConfigDto onto a PretPrestationVersion and all 8 normalized child tables. */
+    public void applyConfigToVersion(PretPrestationVersion pv, ParametricConfigDto rawCfg, boolean preserveCampaignTitle) {
+        ParametricConfigDto cfg = normalizeConfig(rawCfg);
+        Long versionId = pv.getId();
+
+        if (!preserveCampaignTitle && cfg.campaignTitle() != null && !cfg.campaignTitle().isBlank()) {
+            pv.setCampaignTitle(cfg.campaignTitle().trim());
+        }
+        if (!preserveCampaignTitle) {
+            pv.setCampaignTitleAr(clean(cfg.campaignTitleAr()));
+        }
+        pv.setStartDate(cfg.startDate());
+        pv.setEndDate(cfg.endDate());
+        pv.setDescription(clean(cfg.description()));
+        pv.setDescriptionAr(clean(cfg.descriptionAr()));
+        pv.setAnnualRate(decimalOrZero(cfg.annualRate(), 4));
+        pv.setBudget(optDecimal(cfg.budget(), 2));
+        pv.setAllowWithdrawal(cfg.allowWithdrawal());
+        String wsStr = cfg.withdrawalStatuses().stream()
+                .filter(s -> s != null && !s.isBlank())
+                .map(String::trim)
+                .reduce((a, b) -> a + "," + b)
+                .orElse("ENVOYE");
+        pv.setWithdrawalStatuses(wsStr);
+        pv.setAdvantagesJson(writeJsonSafe(cfg.advantages()));
+        pv.setUpdatedAtUtc(LocalDateTime.now(ZoneOffset.UTC));
+        versions.saveAndFlush(pv);
+
+        // 1. Amount Ranges
+        ranges.deleteByVersionId(versionId);
+        ranges.flush();
+        int idx = 1;
+        for (RangeItem item : cfg.amountRanges()) {
+            BigDecimal min = decimalOrZero(item.minAmount(), 2);
+            BigDecimal max = decimalOrZero(item.maxAmount(), 2);
+            BigDecimal step = decimalOrZero(item.stepAmount(), 2);
+            if (min.signum() < 0 || max.compareTo(min) < 0 || step.signum() <= 0) {
+                throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_AMOUNT_RANGE",
+                        "Plage de montant invalide : vérifiez que Montant Max >= Montant Min et Palier > 0.");
+            }
+            PretPlageMontant r = new PretPlageMontant();
+            r.setVersionId(versionId);
+            r.setLabel(clean(item.label()));
+            r.setLabelAr(clean(item.labelAr()));
+            r.setMinGrade(item.minGrade());
+            r.setMaxGrade(item.maxGrade());
+            r.setMinAmount(min);
+            r.setMaxAmount(max);
+            r.setStepAmount(step);
+            r.setMaxYears(item.maxYears());
+            r.setDisplayOrder(item.displayOrder() != null ? item.displayOrder() : idx);
+            ranges.save(r);
+            idx++;
+        }
+
+        // 2. Repayment Options
+        repayments.deleteByVersionId(versionId);
+        repayments.flush();
+        for (RepaymentItem item : cfg.repaymentOptions()) {
+            PretOptionRemboursement o = new PretOptionRemboursement();
+            o.setVersionId(versionId);
+            o.setBeneficiaryType(defaultUpper(item.beneficiaryType(), "ALL"));
+            o.setMode(defaultUpper(item.mode(), "PRIME"));
+            int minInst = Math.max(1, item.minInstalments() == null ? 1 : item.minInstalments());
+            int maxInst = Math.max(minInst, item.maxInstalments() == null ? 18 : item.maxInstalments());
+            o.setMinInstalments(minInst);
+            o.setMaxInstalments(maxInst);
+            o.setFrequency(defaultUpper(item.frequency(), "BIMONTHLY"));
+            o.setMinGrade(item.minGrade());
+            o.setMaxGrade(item.maxGrade());
+            o.setAmountCap(optDecimal(item.amountCap(), 2));
+            repayments.save(o);
+        }
+
+        // 3. Charges
+        charges.deleteByVersionId(versionId);
+        charges.flush();
+        idx = 1;
+        for (ChargeItem item : cfg.charges()) {
+            PretChargePrestation c = new PretChargePrestation();
+            c.setVersionId(versionId);
+            c.setCode(defaultUpper(item.code(), "CHARGE_" + idx));
+            c.setChargeType(defaultUpper(item.chargeType(), "FRAIS_DOSSIER"));
+            c.setRatePercent(optDecimal(item.ratePercent(), 4));
+            c.setFixedAmount(optDecimal(item.fixedAmount(), 2));
+            c.setMinCapital(optDecimal(item.minCapital(), 2));
+            c.setMaxCapital(optDecimal(item.maxCapital(), 2));
+            c.setBeneficiaryType(defaultUpper(item.beneficiaryType(), "ALL"));
+            c.setDescription(clean(item.description()));
+            c.setDescriptionAr(clean(item.descriptionAr()));
+            c.setToConfirm(item.toConfirm());
+            charges.save(c);
+            idx++;
+        }
+
+        // 4. Custom Parameters
+        parameters.deleteByVersionId(versionId);
+        parameters.flush();
+        idx = 1;
+        for (CustomParamItem item : cfg.customParameters()) {
+            PretParametrePrestation p = new PretParametrePrestation();
+            p.setVersionId(versionId);
+            String code = item.code() == null || item.code().isBlank()
+                    ? "PARAM_" + idx
+                    : item.code().trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9_]", "_");
+            p.setCode(code);
+            p.setLabel(item.label() == null || item.label().isBlank() ? code : item.label().trim());
+            p.setLabelAr(clean(item.labelAr()));
+            p.setCategory(defaultUpper(item.category(), "INFO"));
+            p.setValueType(defaultUpper(item.valueType(), "TEXT"));
+            p.setDefaultValue(clean(item.defaultValue()));
+            p.setUnit(clean(item.unit()));
+            p.setOptionsJson(item.options() == null || item.options().isEmpty() ? null : writeJsonSafe(item.options()));
+            p.setRequired(item.required());
+            p.setHelpText(clean(item.helpText()));
+            p.setHelpTextAr(clean(item.helpTextAr()));
+            p.setStepCode(clean(item.stepCode()));
+            p.setVisibleFront(item.visibleFront());
+            p.setDisplayOrder(item.displayOrder() != null ? item.displayOrder() : idx);
+            p.setActive(item.active());
+            parameters.save(p);
+            idx++;
+        }
+
+        // 5. Eligibility Rules
+        rules.deleteByVersionId(versionId);
+        rules.flush();
+        idx = 1;
+        for (RuleItem item : cfg.eligibilityRules()) {
+            PretRegleEligibilite r = new PretRegleEligibilite();
+            r.setVersionId(versionId);
+            String code = defaultUpper(item.code(), "RULE_" + idx);
+            r.setCode(code);
+            r.setRuleType(defaultUpper(item.ruleType(), "MEMBER_STATUS_REGULAR"));
+            r.setLabel(item.label() == null || item.label().isBlank() ? code : item.label().trim());
+            r.setLabelAr(clean(item.labelAr()));
+            r.setTargetPopulation(defaultUpper(item.targetPopulation(), "ALL"));
+            r.setOperator(defaultUpper(item.operator(), "GTE"));
+            r.setReferenceValue(clean(item.referenceValue()));
+            r.setEffect(defaultUpper(item.effect(), "BLOQUANT"));
+            r.setFailureMessage(clean(item.failureMessage()));
+            r.setFailureMessageAr(clean(item.failureMessageAr()));
+            r.setDisplayOrder(item.displayOrder() != null ? item.displayOrder() : idx);
+            r.setActive(item.active());
+            rules.save(r);
+            idx++;
+        }
+
+        // 6. Required Documents
+        documents.deleteByVersionId(versionId);
+        documents.flush();
+        idx = 1;
+        for (DocumentItem item : cfg.requiredDocuments()) {
+            PretPieceJustificative d = new PretPieceJustificative();
+            d.setVersionId(versionId);
+            String code = defaultUpper(item.code(), "DOC_" + idx);
+            d.setCode(code);
+            d.setLabel(item.label() == null || item.label().isBlank() ? code : item.label().trim());
+            d.setLabelAr(clean(item.labelAr()));
+            d.setDescription(clean(item.description()));
+            d.setDescriptionAr(clean(item.descriptionAr()));
+            d.setMandatory(item.mandatory());
+            d.setDocumentPhase(defaultUpper(item.documentPhase(), "PHASE_1"));
+            d.setExtensions(item.extensions() == null || item.extensions().isBlank() ? "pdf" : item.extensions().trim().toLowerCase(Locale.ROOT));
+            d.setMaxSizeBytes(item.maxSizeBytes() == null || item.maxSizeBytes() <= 0 ? 10485760L : item.maxSizeBytes());
+            d.setCondition(defaultUpper(item.condition(), "ALL"));
+            d.setDisplayOrder(item.displayOrder() != null ? item.displayOrder() : idx);
+            documents.save(d);
+            idx++;
+        }
+
+        // 7. Front Wizard Steps
+        frontSteps.deleteByVersionId(versionId);
+        frontSteps.flush();
+        idx = 1;
+        for (WizardStepItem item : cfg.frontSteps()) {
+            PretEtapeParcoursFront s = new PretEtapeParcoursFront();
+            s.setVersionId(versionId);
+            String code = defaultUpper(item.code(), "STEP_" + idx);
+            s.setCode(code);
+            s.setStepType(defaultUpper(item.stepType(), "CONTACT_VALIDATION"));
+            s.setLabel(item.label() == null || item.label().isBlank() ? code : item.label().trim());
+            s.setLabelAr(clean(item.labelAr()));
+            s.setDescription(clean(item.description()));
+            s.setDescriptionAr(clean(item.descriptionAr()));
+            s.setConsentText(clean(item.consentText()));
+            s.setConsentTextAr(clean(item.consentTextAr()));
+            s.setMandatory(item.mandatory());
+            s.setStepOrder(item.stepOrder() != null ? item.stepOrder() : idx);
+            s.setCondition(defaultUpper(item.condition(), "ALL"));
+            s.setActive(item.active());
+            frontSteps.save(s);
+            idx++;
+        }
+
+        // 8. Unified Workflow Steps
+        workflowSteps.deleteByVersionId(versionId);
+        workflowSteps.flush();
+        idx = 1;
+        for (WorkflowStepItem item : cfg.workflowSteps()) {
+            PretWorkflowEtape ws = new PretWorkflowEtape();
+            ws.setVersionId(versionId);
+            String code = defaultUpper(item.code(), "ETAPE_" + idx);
+            ws.setCode(code);
+            String boLabel = item.backofficeLabel() == null || item.backofficeLabel().isBlank() ? code : item.backofficeLabel().trim();
+            ws.setBackofficeLabel(boLabel);
+            ws.setFrontofficeLabel(item.frontofficeLabel() == null || item.frontofficeLabel().isBlank() ? boLabel : item.frontofficeLabel().trim());
+            ws.setFrontofficeLabelAr(clean(item.frontofficeLabelAr()));
+            ws.setFrontDescription(clean(item.frontDescription()));
+            ws.setFrontDescriptionAr(clean(item.frontDescriptionAr()));
+            ws.setStepOrder(item.stepOrder() != null ? item.stepOrder() : idx);
+            ws.setResponsibleRole(item.responsibleRole() == null || item.responsibleRole().isBlank() ? "CASE_MANAGER" : item.responsibleRole().trim());
+            ws.setExpectedMemberAction(defaultUpper(item.expectedMemberAction(), "WAIT"));
+            ws.setSlaDays(item.slaDays());
+            ws.setCondition(defaultUpper(item.condition(), "ALL"));
+            ws.setBadgeKind(item.badgeKind() == null || item.badgeKind().isBlank() ? "neutral" : item.badgeKind().trim());
+            ws.setInitialState(item.initialState());
+            ws.setFinalState(item.finalState());
+            ws.setTransitionsJson(writeJsonSafe(item.transitions() == null ? List.of() : item.transitions()));
+            workflowSteps.save(ws);
+            idx++;
+        }
+    }
+
+    public ParametricConfigDto readConfigFromVersion(PretPrestationVersion pv) {
+        Long versionId = pv.getId();
+        List<AdvantageItem> advs = readJsonList(pv.getAdvantagesJson(), new TypeReference<>() {});
+        List<String> wStatuses = pv.getWithdrawalStatuses() == null || pv.getWithdrawalStatuses().isBlank()
+                ? List.of("ENVOYE")
+                : Arrays.stream(pv.getWithdrawalStatuses().split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList();
+
+        List<RangeItem> rangeItems = ranges.findByVersionIdOrderByDisplayOrderAscIdAsc(versionId).stream()
+                .map(r -> new RangeItem(
+                        r.getId(), r.getLabel(), r.getLabelAr(), r.getMinGrade(), r.getMaxGrade(),
+                        str(r.getMinAmount()), str(r.getMaxAmount()), str(r.getStepAmount()),
+                        r.getMaxYears(), r.getDisplayOrder()
+                )).toList();
+
+        List<RepaymentItem> repItems = repayments.findByVersionIdOrderByIdAsc(versionId).stream()
+                .map(o -> new RepaymentItem(
+                        o.getId(), o.getBeneficiaryType(), o.getMode(), o.getMinInstalments(),
+                        o.getMaxInstalments(), o.getFrequency(), o.getMinGrade(), o.getMaxGrade(), str(o.getAmountCap())
+                )).toList();
+
+        List<ChargeItem> chargeItems = charges.findByVersionIdOrderByIdAsc(versionId).stream()
+                .map(c -> new ChargeItem(
+                        c.getId(), c.getCode(), c.getChargeType(), str(c.getRatePercent()),
+                        str(c.getFixedAmount()), str(c.getMinCapital()), str(c.getMaxCapital()),
+                        c.getBeneficiaryType(), c.getDescription(), c.getDescriptionAr(), c.isToConfirm()
+                )).toList();
+
+        List<CustomParamItem> paramItems = parameters.findByVersionIdOrderByDisplayOrderAscIdAsc(versionId).stream()
+                .map(p -> new CustomParamItem(
+                        p.getId(), p.getCode(), p.getLabel(), p.getLabelAr(), p.getCategory(), p.getValueType(),
+                        p.getDefaultValue(), p.getUnit(),
+                        readJsonList(p.getOptionsJson(), new TypeReference<>() {}),
+                        p.isRequired(), p.getHelpText(), p.getHelpTextAr(), p.getStepCode(),
+                        p.isVisibleFront(), p.getDisplayOrder(), p.isActive()
+                )).toList();
+
+        List<RuleItem> ruleItems = rules.findByVersionIdOrderByDisplayOrderAscIdAsc(versionId).stream()
+                .map(r -> new RuleItem(
+                        r.getId(), r.getCode(), r.getRuleType(), r.getLabel(), r.getLabelAr(),
+                        r.getTargetPopulation(), r.getOperator(), r.getReferenceValue(), r.getEffect(),
+                        r.getFailureMessage(), r.getFailureMessageAr(), r.getDisplayOrder(), r.isActive()
+                )).toList();
+
+        List<DocumentItem> docItems = documents.findByVersionIdOrderByDisplayOrderAscIdAsc(versionId).stream()
+                .map(d -> new DocumentItem(
+                        d.getId(), d.getCode(), d.getLabel(), d.getLabelAr(), d.getDescription(), d.getDescriptionAr(),
+                        d.isMandatory(), d.getDocumentPhase(), d.getExtensions(), d.getMaxSizeBytes(),
+                        d.getCondition(), d.getDisplayOrder()
+                )).toList();
+
+        List<WizardStepItem> stepItems = frontSteps.findByVersionIdOrderByStepOrderAscIdAsc(versionId).stream()
+                .map(s -> new WizardStepItem(
+                        s.getId(), s.getCode(), s.getStepType(), s.getLabel(), s.getLabelAr(),
+                        s.getDescription(), s.getDescriptionAr(), s.getConsentText(), s.getConsentTextAr(),
+                        s.isMandatory(), s.getStepOrder(), s.getCondition(), s.isActive()
+                )).toList();
+
+        List<WorkflowStepItem> wfItems = workflowSteps.findByVersionIdOrderByStepOrderAscIdAsc(versionId).stream()
+                .map(w -> new WorkflowStepItem(
+                        w.getId(), w.getCode(), w.getBackofficeLabel(), w.getFrontofficeLabel(), w.getFrontofficeLabelAr(),
+                        w.getFrontDescription(), w.getFrontDescriptionAr(), w.getStepOrder(), w.getResponsibleRole(),
+                        w.getExpectedMemberAction(), w.getSlaDays(), w.getCondition(), w.getBadgeKind(),
+                        w.isInitialState(), w.isFinalState(),
+                        readJsonList(w.getTransitionsJson(), new TypeReference<>() {})
+                )).toList();
+
+        return new ParametricConfigDto(
+                pv.getCampaignTitle(),
+                pv.getCampaignTitleAr(),
+                pv.getStartDate(),
+                pv.getEndDate(),
+                pv.getDescription(),
+                pv.getDescriptionAr(),
+                pv.getAnnualRate() != null ? pv.getAnnualRate().stripTrailingZeros().toPlainString() : "0",
+                str(pv.getBudget()),
+                pv.isAllowWithdrawal(),
+                wStatuses,
+                advs,
+                rangeItems,
+                repItems,
+                chargeItems,
+                paramItems,
+                ruleItems,
+                docItems,
+                stepItems,
+                wfItems
+        );
+    }
+
+    public void deleteAllChildrenOfVersion(Long versionId) {
+        ranges.deleteByVersionId(versionId);
+        repayments.deleteByVersionId(versionId);
+        charges.deleteByVersionId(versionId);
+        parameters.deleteByVersionId(versionId);
+        rules.deleteByVersionId(versionId);
+        documents.deleteByVersionId(versionId);
+        frontSteps.deleteByVersionId(versionId);
+        workflowSteps.deleteByVersionId(versionId);
+    }
+
+    public VersionSummaryResponse toVersionSummary(PretPrestationVersion v) {
+        Long vid = v.getId();
+        return new VersionSummaryResponse(
+                vid,
+                v.getVersionNumber(),
+                v.getCampaignTitle(),
+                v.getCampaignTitleAr(),
+                v.getStatus(),
+                v.getStartDate(),
+                v.getEndDate(),
+                v.getAnnualRate() != null ? v.getAnnualRate().stripTrailingZeros().toPlainString() : "0",
+                str(v.getBudget()),
+                frontSteps.findByVersionIdOrderByStepOrderAscIdAsc(vid).size(),
+                workflowSteps.findByVersionIdOrderByStepOrderAscIdAsc(vid).size(),
+                parameters.findByVersionIdOrderByDisplayOrderAscIdAsc(vid).size(),
+                rules.findByVersionIdOrderByDisplayOrderAscIdAsc(vid).size()
+        );
+    }
+
+    private <T> List<T> readJsonList(String json, TypeReference<List<T>> typeRef) {
+        if (json == null || json.isBlank()) return List.of();
+        try {
+            List<T> list = mapper.readValue(json, typeRef);
+            return list != null ? list : List.of();
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    private String writeJsonSafe(Object obj) {
+        try {
+            return mapper.writeValueAsString(obj);
+        } catch (Exception e) {
+            return "[]";
+        }
+    }
+
+    private static BigDecimal decimalOrZero(String s, int scale) {
+        BigDecimal d = optDecimal(s, scale);
+        return d != null ? d : BigDecimal.ZERO.setScale(scale, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal optDecimal(String s, int scale) {
+        if (s == null || s.isBlank()) return null;
+        try {
+            return new BigDecimal(s.trim().replace(",", ".")).setScale(scale, RoundingMode.HALF_UP);
+        } catch (NumberFormatException e) {
+            throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_NUMBER", "Valeur numérique invalide : " + s);
+        }
+    }
+
+    private static String str(BigDecimal d) {
+        return d == null ? null : d.stripTrailingZeros().toPlainString();
+    }
+
+    private static String clean(String v) {
+        return v == null || v.isBlank() ? null : v.trim();
+    }
+
+    private static String defaultUpper(String v, String fallback) {
+        return v == null || v.isBlank() ? fallback : v.trim().toUpperCase(Locale.ROOT);
+    }
+}
