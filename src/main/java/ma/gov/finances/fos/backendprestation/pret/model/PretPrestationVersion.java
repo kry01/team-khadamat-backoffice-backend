@@ -1,0 +1,76 @@
+package ma.gov.finances.fos.backendprestation.pret.model;
+
+import jakarta.persistence.*;
+import lombok.Data;
+import org.hibernate.annotations.Nationalized;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+
+@Entity
+@Data
+@Table(name = "pret_prestation_version", schema = "dbo")
+public class PretPrestationVersion {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Version
+    @Column(name = "version_lock", nullable = false)
+    private Long versionLock;
+
+    @Column(name = "prestation_id", nullable = false)
+    private Long prestationId;
+
+    @Column(name = "version", length = 40, nullable = false)
+    private String versionNumber;
+
+    @Nationalized
+    @Column(name = "titre_campagne", length = 200, nullable = false)
+    private String campaignTitle;
+
+    @Nationalized
+    @Column(name = "titre_campagne_ar", length = 200)
+    private String campaignTitleAr;
+
+    @Column(name = "date_debut")
+    private LocalDate startDate;
+
+    @Column(name = "date_fin")
+    private LocalDate endDate;
+
+    @Column(name = "statut", length = 20, nullable = false)
+    private String status = "BROUILLON";
+
+    @Nationalized
+    @Column(name = "description", length = 2000)
+    private String description;
+
+    @Nationalized
+    @Column(name = "description_ar", length = 2000)
+    private String descriptionAr;
+
+    @Column(name = "taux_annuel", precision = 8, scale = 4, nullable = false)
+    private BigDecimal annualRate = BigDecimal.ZERO;
+
+    @Column(name = "budget", precision = 18, scale = 2)
+    private BigDecimal budget;
+
+    @Column(name = "autoriser_desistement", nullable = false)
+    private boolean allowWithdrawal = true;
+
+    @Column(name = "statuts_desistement", length = 200, nullable = false)
+    private String withdrawalStatuses = "ENVOYE";
+
+    @Nationalized
+    @Column(name = "avantages_json", columnDefinition = "NVARCHAR(MAX)")
+    private String advantagesJson;
+
+    @Column(name = "date_publication")
+    private LocalDateTime publishedAtUtc;
+
+    @Column(name = "date_modification", nullable = false)
+    private LocalDateTime updatedAtUtc = LocalDateTime.now(ZoneOffset.UTC);
+}
