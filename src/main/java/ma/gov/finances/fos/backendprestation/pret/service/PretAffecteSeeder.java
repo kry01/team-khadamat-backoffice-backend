@@ -257,7 +257,14 @@ public class PretAffecteSeeder implements ApplicationRunner {
                         "50000",
                         "5000",
                         3,
-                        1
+                        1,
+                        36,
+                        "PRET",
+                        "ALL",
+                        "RANGE",
+                        null,
+                        null,
+                        null
                 )
         );
 
@@ -661,7 +668,14 @@ public class PretAffecteSeeder implements ApplicationRunner {
                 eligibilityRules,
                 requiredDocuments,
                 frontSteps,
-                workflowSteps
+                workflowSteps,
+                "PRET",
+                null,
+                null,
+                null,
+                null,
+                null,
+                "MANUAL"
         );
     }
 }

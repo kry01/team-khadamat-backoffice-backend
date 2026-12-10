@@ -30,6 +30,7 @@ public class PretReferentielInitializer implements ApplicationRunner {
         if (!repository.existsByListCode(LIST_RULE_TYPE)) {
             seedRuleTypesAndValues();
         }
+        ensureExtendedPretDonRules();
         if (!repository.existsByListCode(LIST_ECHELLE)) {
             seedEchelles();
         }
@@ -116,6 +117,48 @@ public class PretReferentielInitializer implements ApplicationRunner {
         int vOrder = 1;
         for (String[] val : values) {
             saveItem(LIST_RULE_VALUE, code, val[0], val[1], val[2], vOrder++);
+        }
+    }
+
+    /** Idempotently adds extended Prêt / Don eligibility rules (Genre, Situation familiale, Province, Famille, Fréquence). */
+    private void ensureExtendedPretDonRules() {
+        ensureRule(12, "GENDER_REQUIRED", "Genre de l’adhérent requis", "جنس المنخرط المطلوب", new String[][]{
+                {"F", "Féminin (Adhérente)", "أنثى"},
+                {"M", "Masculin (Adhérent)", "ذكر"}
+        });
+        ensureRule(13, "MARITAL_STATUS_REQUIRED", "Situation familiale requise", "الحالة العائلية المطلوبة", new String[][]{
+                {"M", "Marié(e)", "متزوج(ة)"},
+                {"C", "Célibataire", "أعزب / عزباء"},
+                {"D", "Divorcé(e)", "مطلق(ة)"},
+                {"V", "Veuf / Veuve", "أرمل(ة)"}
+        });
+        ensureRule(14, "ELIGIBLE_PROVINCE", "Province d’affectation éligible", "إقليم التعيين المؤهل", new String[][]{
+                {"PROVINCES_TRANSPORT_AERIEN", "25 provinces éligibles (Transport aérien)", "الأقاليم الـ 25 المؤهلة للنقل الجوي"}
+        });
+        ensureRule(15, "FAMILY_DATA_REQUIRED", "Données famille à jour (Conjoint / Enfants)", "تحديث معطيات الأسرة (الزوج والأبناء)", new String[][]{
+                {"ENFANTS_SCOLARISES", "Enfant scolarisé (Primaire / Collège / Lycée)", "طفل متمدرس (ابتدائي / إعدادي / ثانوي)"},
+                {"CONJOINT_ET_ENFANTS", "Conjoint et enfants enregistrés", "تسجيل الزوج والأبناء"}
+        });
+        ensureRule(16, "BENEFIT_FREQUENCY", "Fréquence / Unité de plafond de bénéfice", "وتيرة الاستفادة المسموح بها", new String[][]{
+                {"PAR_CARRIERE", "Une seule fois par parcours professionnel", "مرة واحدة طوال المسار المهني"},
+                {"PAR_AN", "1 fois par an", "مرة واحدة في السنة"},
+                {"PAR_2_ANS", "1 fois tous les 2 ans", "مرة واحدة كل سنتين"},
+                {"PAR_ENFANT", "1 fois par enfant", "مرة واحدة لكل طفل"},
+                {"PAR_GROSSESSE", "1 fois par grossesse", "مرة واحدة لكل حمل"},
+                {"4_VOYAGES_PAR_AN", "4 voyages (aller-retour) par an", "4 رحلات ذهابا وإيابا في السنة"}
+        });
+    }
+
+    private void ensureRule(int order, String code, String labelFr, String labelAr, String[][] values) {
+        if (repository.findByListCodeAndCodeIgnoreCase(LIST_RULE_TYPE, code).isEmpty()) {
+            saveItem(LIST_RULE_TYPE, null, code, labelFr, labelAr, order);
+        }
+        int vOrder = 1;
+        for (String[] val : values) {
+            if (repository.findByListCodeAndParentCodeAndCodeIgnoreCase(LIST_RULE_VALUE, code, val[0]).isEmpty()) {
+                saveItem(LIST_RULE_VALUE, code, val[0], val[1], val[2], vOrder);
+            }
+            vOrder++;
         }
     }
 

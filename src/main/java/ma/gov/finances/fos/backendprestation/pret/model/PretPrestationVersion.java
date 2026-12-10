@@ -58,6 +58,27 @@ public class PretPrestationVersion {
     @Column(name = "budget", precision = 18, scale = 2)
     private BigDecimal budget;
 
+    @Column(name = "nature_prestation", length = 20)
+    private String nature = "PRET";
+
+    @Column(name = "nombre_places")
+    private Integer maxPlaces;
+
+    @Column(name = "budget_pret", precision = 18, scale = 2)
+    private BigDecimal budgetPret;
+
+    @Column(name = "budget_don", precision = 18, scale = 2)
+    private BigDecimal budgetDon;
+
+    @Column(name = "places_pret")
+    private Integer placesPret;
+
+    @Column(name = "places_don")
+    private Integer placesDon;
+
+    @Column(name = "mode_traitement", length = 30)
+    private String processingMode = "MANUAL";
+
     @Column(name = "autoriser_desistement", nullable = false)
     private boolean allowWithdrawal = true;
 
