@@ -14,4 +14,6 @@ public class PositionAdherent {
     private boolean droit;
     private boolean droitAdhesion;
     private String positionsap;
+    private Boolean prcteprime;
+    private String typeDetail;
 }

@@ -19,4 +19,8 @@ public class SituationAdherent {
     private double impayesPretSurSalaire;
     private double releve;
     private double resteKaria;
+    private Boolean beneficiairePrestationLogement;
+    private Boolean beneficiairePretLogement;
+    private Boolean beneficiaireProjetLogement;
+    private Boolean beneficiaireRistourne;
 }
