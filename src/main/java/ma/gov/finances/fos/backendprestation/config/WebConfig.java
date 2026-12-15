@@ -9,7 +9,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 public class WebConfig implements WebMvcConfigurer {
 
     @Value("${app.cors.allowed-origins}")
-    private String urlFrontend;
+    private String[] urlFrontend;
     @Override
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/**")
