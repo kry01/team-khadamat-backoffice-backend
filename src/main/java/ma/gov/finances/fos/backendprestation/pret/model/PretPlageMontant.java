@@ -43,6 +43,27 @@ public class PretPlageMontant {
     @Column(name = "duree_max_ans")
     private Integer maxYears;
 
+    @Column(name = "duree_max_mois")
+    private Integer maxMonths;
+
+    @Column(name = "nature_formule", length = 20)
+    private String benefitKind = "PRET";
+
+    @Column(name = "population", length = 20)
+    private String beneficiaryType = "ALL";
+
+    @Column(name = "mode_calcul", length = 20)
+    private String calculationMode = "RANGE";
+
+    @Column(name = "pourcentage_montant", precision = 8, scale = 4)
+    private BigDecimal percentageRate;
+
+    @Column(name = "places_allouees")
+    private Integer allocatedPlaces;
+
+    @Column(name = "budget_alloue", precision = 18, scale = 2)
+    private BigDecimal allocatedBudget;
+
     @Column(name = "ordre", nullable = false)
     private Integer displayOrder = 1;
 }

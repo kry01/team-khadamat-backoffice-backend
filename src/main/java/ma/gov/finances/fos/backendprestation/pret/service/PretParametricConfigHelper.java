@@ -67,7 +67,7 @@ public class PretParametricConfigHelper {
                 List.of("ENVOYE"),
                 List.of(),
                 List.of(
-                        new RangeItem(null, "Formule standard", null, null, null, "10000", "50000", "5000", 3, 1)
+                        new RangeItem(null, "Formule standard", null, null, null, "10000", "50000", "5000", 3, 1, null, "PRET", "ALL", "RANGE", null, null, null)
                 ),
                 List.of(
                         new RepaymentItem(null, "ACTIVE", "PRIME", 1, 18, "BIMONTHLY", null, null, null),
@@ -102,7 +102,16 @@ public class PretParametricConfigHelper {
                         )),
                         new WorkflowStepItem(null, "VIRE", "Viré", "Virement effectué", null, "Le montant a été viré sur votre compte.", null, 4, "DAF_VALIDATOR", "NONE", null, "ALL", "success", false, true, List.of()),
                         new WorkflowStepItem(null, "REJETE", "Rejeté", "Demande refusée", null, "Votre demande n’a pas pu être acceptée.", null, 5, "CASE_MANAGER", "NONE", null, "ALL", "danger", false, true, List.of())
-                )
+                ),
+                "PRET",
+                null,
+                null,
+                null,
+                null,
+                null,
+                "MANUAL",
+                true,
+                "BUDGET"
         );
     }
 
@@ -147,7 +156,16 @@ public class PretParametricConfigHelper {
                 c.eligibilityRules() != null ? c.eligibilityRules() : List.of(),
                 c.requiredDocuments() != null ? c.requiredDocuments() : List.of(),
                 c.frontSteps() != null ? c.frontSteps() : List.of(),
-                c.workflowSteps() != null ? c.workflowSteps() : List.of()
+                c.workflowSteps() != null ? c.workflowSteps() : List.of(),
+                defaultUpper(c.nature(), "PRET"),
+                c.maxPlaces(),
+                c.budgetPret() != null && !c.budgetPret().isBlank() ? c.budgetPret() : null,
+                c.budgetDon() != null && !c.budgetDon().isBlank() ? c.budgetDon() : null,
+                c.placesPret(),
+                c.placesDon(),
+                defaultUpper(c.processingMode(), "MANUAL"),
+                c.sharedQuota() != null ? c.sharedQuota() : true,
+                defaultUpper(c.quotaMode(), "BUDGET")
         );
     }
 
@@ -166,8 +184,18 @@ public class PretParametricConfigHelper {
         pv.setEndDate(cfg.endDate());
         pv.setDescription(clean(cfg.description()));
         pv.setDescriptionAr(clean(cfg.descriptionAr()));
-        pv.setAnnualRate(decimalOrZero(cfg.annualRate(), 4));
+        String nature = defaultUpper(cfg.nature(), "PRET");
+        pv.setNature(nature);
+        pv.setAnnualRate("DON".equals(nature) ? BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP) : decimalOrZero(cfg.annualRate(), 4));
         pv.setBudget(optDecimal(cfg.budget(), 2));
+        pv.setMaxPlaces(cfg.maxPlaces());
+        pv.setBudgetPret(optDecimal(cfg.budgetPret(), 2));
+        pv.setBudgetDon(optDecimal(cfg.budgetDon(), 2));
+        pv.setPlacesPret(cfg.placesPret());
+        pv.setPlacesDon(cfg.placesDon());
+        pv.setProcessingMode(defaultUpper(cfg.processingMode(), "MANUAL"));
+        pv.setSharedQuota(cfg.sharedQuota() != null ? cfg.sharedQuota() : true);
+        pv.setQuotaMode(defaultUpper(cfg.quotaMode(), "BUDGET"));
         pv.setAllowWithdrawal(cfg.allowWithdrawal());
         String wsStr = cfg.withdrawalStatuses().stream()
                 .filter(s -> s != null && !s.isBlank())
@@ -184,13 +212,30 @@ public class PretParametricConfigHelper {
         ranges.flush();
         int idx = 1;
         for (RangeItem item : cfg.amountRanges()) {
+            String calcMode = defaultUpper(item.calculationMode(), "RANGE");
+            String benefitKind = "DON".equals(nature) ? "DON" : ("PRET".equals(nature) ? "PRET" : defaultUpper(item.benefitKind(), "PRET"));
             BigDecimal min = decimalOrZero(item.minAmount(), 2);
-            BigDecimal max = decimalOrZero(item.maxAmount(), 2);
-            BigDecimal step = decimalOrZero(item.stepAmount(), 2);
-            if (min.signum() < 0 || max.compareTo(min) < 0 || step.signum() <= 0) {
-                throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_AMOUNT_RANGE",
-                        "Plage de montant invalide : vérifiez que Montant Max >= Montant Min et Palier > 0.");
+            BigDecimal max = "FIXED".equals(calcMode) ? min : decimalOrZero(item.maxAmount(), 2);
+            BigDecimal step = "RANGE".equals(calcMode) ? decimalOrZero(item.stepAmount(), 2) : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+            BigDecimal pct = optDecimal(item.percentageRate(), 4);
+
+            if ("PERCENTAGE".equals(calcMode)) {
+                if (pct == null || pct.signum() <= 0 || pct.compareTo(new BigDecimal("100")) > 0) {
+                    throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_AMOUNT_RANGE",
+                            "Pourcentage invalide : il doit être compris entre 0 et 100 %.");
+                }
+            } else if ("FIXED".equals(calcMode)) {
+                if (min.signum() <= 0) {
+                    throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_AMOUNT_RANGE",
+                            "Montant fixe invalide : le montant doit être supérieur à 0 DH.");
+                }
+            } else {
+                if (min.signum() < 0 || max.compareTo(min) < 0 || step.signum() <= 0) {
+                    throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_AMOUNT_RANGE",
+                            "Plage de montant invalide : vérifiez que Montant Max >= Montant Min et Palier > 0.");
+                }
             }
+
             PretPlageMontant r = new PretPlageMontant();
             r.setVersionId(versionId);
             r.setLabel(clean(item.label()));
@@ -200,7 +245,14 @@ public class PretParametricConfigHelper {
             r.setMinAmount(min);
             r.setMaxAmount(max);
             r.setStepAmount(step);
-            r.setMaxYears(item.maxYears());
+            r.setMaxYears("DON".equals(benefitKind) ? null : item.maxYears());
+            r.setMaxMonths("DON".equals(benefitKind) ? null : item.maxMonths());
+            r.setBenefitKind(benefitKind);
+            r.setBeneficiaryType(defaultUpper(item.beneficiaryType(), "ALL"));
+            r.setCalculationMode(calcMode);
+            r.setPercentageRate("PERCENTAGE".equals(calcMode) ? pct : null);
+            r.setAllocatedPlaces(item.allocatedPlaces());
+            r.setAllocatedBudget(optDecimal(item.allocatedBudget(), 2));
             r.setDisplayOrder(item.displayOrder() != null ? item.displayOrder() : idx);
             ranges.save(r);
             idx++;
@@ -386,7 +438,14 @@ public class PretParametricConfigHelper {
                 .map(r -> new RangeItem(
                         r.getId(), r.getLabel(), r.getLabelAr(), r.getMinGrade(), r.getMaxGrade(),
                         str(r.getMinAmount()), str(r.getMaxAmount()), str(r.getStepAmount()),
-                        r.getMaxYears(), r.getDisplayOrder()
+                        r.getMaxYears(), r.getDisplayOrder(),
+                        r.getMaxMonths(),
+                        defaultUpper(r.getBenefitKind(), "PRET"),
+                        defaultUpper(r.getBeneficiaryType(), "ALL"),
+                        defaultUpper(r.getCalculationMode(), "RANGE"),
+                        str(r.getPercentageRate()),
+                        r.getAllocatedPlaces(),
+                        str(r.getAllocatedBudget())
                 )).toList();
 
         List<RepaymentItem> repItems = repayments.findByVersionIdOrderByIdAsc(versionId).stream()
@@ -460,7 +519,16 @@ public class PretParametricConfigHelper {
                 ruleItems,
                 docItems,
                 stepItems,
-                wfItems
+                wfItems,
+                defaultUpper(pv.getNature(), "PRET"),
+                pv.getMaxPlaces(),
+                str(pv.getBudgetPret()),
+                str(pv.getBudgetDon()),
+                pv.getPlacesPret(),
+                pv.getPlacesDon(),
+                defaultUpper(pv.getProcessingMode(), "MANUAL"),
+                pv.getSharedQuota() != null ? pv.getSharedQuota() : true,
+                defaultUpper(pv.getQuotaMode(), "BUDGET")
         );
     }
 
@@ -490,7 +558,8 @@ public class PretParametricConfigHelper {
                 frontSteps.findByVersionIdOrderByStepOrderAscIdAsc(vid).size(),
                 workflowSteps.findByVersionIdOrderByStepOrderAscIdAsc(vid).size(),
                 parameters.findByVersionIdOrderByDisplayOrderAscIdAsc(vid).size(),
-                rules.findByVersionIdOrderByDisplayOrderAscIdAsc(vid).size()
+                rules.findByVersionIdOrderByDisplayOrderAscIdAsc(vid).size(),
+                defaultUpper(v.getNature(), "PRET")
         );
     }
 

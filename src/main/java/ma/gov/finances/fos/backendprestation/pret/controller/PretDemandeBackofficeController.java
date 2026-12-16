@@ -1,0 +1,84 @@
+package ma.gov.finances.fos.backendprestation.pret.controller;
+
+import jakarta.validation.Valid;
+import ma.gov.finances.fos.backendprestation.pret.dto.PretDemandeDtos.*;
+import ma.gov.finances.fos.backendprestation.pret.service.PretDemandeBackofficeService;
+import ma.gov.finances.fos.backendprestation.pret.service.PretDemandeBackofficeService.BoFileDownload;
+import ma.gov.finances.fos.backendprestation.pret.service.PretRoleService;
+import org.springframework.core.io.Resource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/pret/backoffice/demandes")
+public class PretDemandeBackofficeController {
+
+    private final PretDemandeBackofficeService service;
+    private final PretRoleService roleService;
+
+    public PretDemandeBackofficeController(
+            PretDemandeBackofficeService service,
+            PretRoleService roleService
+    ) {
+        this.service = service;
+        this.roleService = roleService;
+    }
+
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping
+    public ResponseEntity<List<BoDemandeListItem>> list(
+            Authentication auth,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String status
+    ) {
+        roleService.requirePermission(auth, "requests:read");
+        return ResponseEntity.ok(service.listDemandes(q, status));
+    }
+
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/{id}")
+    public ResponseEntity<BoDemandeDetail> getById(
+            Authentication auth,
+            @PathVariable Long id
+    ) {
+        roleService.requirePermission(auth, "requests:read");
+        return ResponseEntity.ok(service.getDemandeDetail(id, auth));
+    }
+
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/{id}/transition")
+    public ResponseEntity<BoDemandeDetail> executeTransition(
+            Authentication auth,
+            @PathVariable Long id,
+            @Valid @RequestBody ExecuteTransitionRequest body
+    ) {
+        roleService.requirePermission(auth, "requests:read");
+        return ResponseEntity.ok(service.executeTransition(id, body, auth));
+    }
+
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/files/{fileId}")
+    public ResponseEntity<Resource> downloadFile(
+            Authentication auth,
+            @PathVariable Long fileId
+    ) {
+        roleService.requirePermission(auth, "requests:read");
+        BoFileDownload dl = service.downloadFile(fileId);
+        MediaType mediaType;
+        try {
+            mediaType = MediaType.parseMediaType(dl.contentType());
+        } catch (Exception e) {
+            mediaType = MediaType.APPLICATION_OCTET_STREAM;
+        }
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + dl.originalName() + "\"")
+                .body(dl.resource());
+    }
+}

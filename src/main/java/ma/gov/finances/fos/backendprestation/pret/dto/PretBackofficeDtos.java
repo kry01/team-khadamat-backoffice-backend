@@ -32,7 +32,14 @@ public final class PretBackofficeDtos {
             String maxAmount,
             String stepAmount,
             Integer maxYears,
-            Integer displayOrder
+            Integer displayOrder,
+            Integer maxMonths,
+            String benefitKind,
+            String beneficiaryType,
+            String calculationMode,
+            String percentageRate,
+            Integer allocatedPlaces,
+            String allocatedBudget
     ) {}
 
     public record RepaymentItem(
@@ -175,7 +182,16 @@ public final class PretBackofficeDtos {
             List<RuleItem> eligibilityRules,
             List<DocumentItem> requiredDocuments,
             List<WizardStepItem> frontSteps,
-            List<WorkflowStepItem> workflowSteps
+            List<WorkflowStepItem> workflowSteps,
+            String nature,
+            Integer maxPlaces,
+            String budgetPret,
+            String budgetDon,
+            Integer placesPret,
+            Integer placesDon,
+            String processingMode,
+            Boolean sharedQuota,
+            String quotaMode
     ) {}
 
     // ===== TYPE PRESTATION (TEMPLATE BLUEPRINT) =====
@@ -236,7 +252,8 @@ public final class PretBackofficeDtos {
             int frontStepsCount,
             int workflowStepsCount,
             int customParamsCount,
-            int rulesCount
+            int rulesCount,
+            String nature
     ) {}
 
     public record PrestationResponse(
