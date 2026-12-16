@@ -147,6 +147,14 @@ public class PretReferentielInitializer implements ApplicationRunner {
                 {"PAR_GROSSESSE", "1 fois par grossesse", "مرة واحدة لكل حمل"},
                 {"4_VOYAGES_PAR_AN", "4 voyages (aller-retour) par an", "4 رحلات ذهابا وإيابا في السنة"}
         });
+        ensureRule(17, "FINANCIAL_SITUATION_REGULAR", "Situation financière régulière (Impayés = 0)", "الوضعية المالية النظامية (بدون متأخرات)", new String[][]{
+                {"ALL", "Tous les impayés (= 0)", "جميع المتأخرات (= 0)"},
+                {"impayes_cotisation", "Impayés cotisation (= 0)", "متأخرات الانخراط (= 0)"},
+                {"impayes_prets_sur_prime", "Impayés prêts sur prime (= 0)", "متأخرات القروض على المنحة (= 0)"},
+                {"impayes_pret_sur_salaire", "Impayés prêt sur salaire (= 0)", "متأخرات القرض على الأجر (= 0)"},
+                {"releve", "Relevé (= 0)", "الكشف (= 0)"},
+                {"reste_karia", "Reste Karia (= 0)", "باقي كارية (= 0)"}
+        });
     }
 
     private void ensureRule(int order, String code, String labelFr, String labelAr, String[][] values) {

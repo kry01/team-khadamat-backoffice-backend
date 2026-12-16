@@ -189,7 +189,9 @@ public final class PretBackofficeDtos {
             String budgetDon,
             Integer placesPret,
             Integer placesDon,
-            String processingMode
+            String processingMode,
+            Boolean sharedQuota,
+            String quotaMode
     ) {}
 
     // ===== TYPE PRESTATION (TEMPLATE BLUEPRINT) =====

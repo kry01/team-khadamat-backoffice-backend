@@ -109,7 +109,9 @@ public class PretParametricConfigHelper {
                 null,
                 null,
                 null,
-                "MANUAL"
+                "MANUAL",
+                true,
+                "BUDGET"
         );
     }
 
@@ -161,7 +163,9 @@ public class PretParametricConfigHelper {
                 c.budgetDon() != null && !c.budgetDon().isBlank() ? c.budgetDon() : null,
                 c.placesPret(),
                 c.placesDon(),
-                defaultUpper(c.processingMode(), "MANUAL")
+                defaultUpper(c.processingMode(), "MANUAL"),
+                c.sharedQuota() != null ? c.sharedQuota() : true,
+                defaultUpper(c.quotaMode(), "BUDGET")
         );
     }
 
@@ -190,6 +194,8 @@ public class PretParametricConfigHelper {
         pv.setPlacesPret(cfg.placesPret());
         pv.setPlacesDon(cfg.placesDon());
         pv.setProcessingMode(defaultUpper(cfg.processingMode(), "MANUAL"));
+        pv.setSharedQuota(cfg.sharedQuota() != null ? cfg.sharedQuota() : true);
+        pv.setQuotaMode(defaultUpper(cfg.quotaMode(), "BUDGET"));
         pv.setAllowWithdrawal(cfg.allowWithdrawal());
         String wsStr = cfg.withdrawalStatuses().stream()
                 .filter(s -> s != null && !s.isBlank())
@@ -520,7 +526,9 @@ public class PretParametricConfigHelper {
                 str(pv.getBudgetDon()),
                 pv.getPlacesPret(),
                 pv.getPlacesDon(),
-                defaultUpper(pv.getProcessingMode(), "MANUAL")
+                defaultUpper(pv.getProcessingMode(), "MANUAL"),
+                pv.getSharedQuota() != null ? pv.getSharedQuota() : true,
+                defaultUpper(pv.getQuotaMode(), "BUDGET")
         );
     }
 

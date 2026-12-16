@@ -1,0 +1,582 @@
+package ma.gov.finances.fos.backendprestation.pret.service;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import ma.gov.finances.fos.backendprestation.model.Adherent;
+import ma.gov.finances.fos.backendprestation.model.Profil;
+import ma.gov.finances.fos.backendprestation.pret.dto.PretBackofficeDtos.MyAccessResponse;
+import ma.gov.finances.fos.backendprestation.pret.dto.PretBackofficeDtos.TransitionItem;
+import ma.gov.finances.fos.backendprestation.pret.dto.PretDemandeDtos.*;
+import ma.gov.finances.fos.backendprestation.pret.exception.PretApiException;
+import ma.gov.finances.fos.backendprestation.pret.model.*;
+import ma.gov.finances.fos.backendprestation.pret.repository.*;
+import ma.gov.finances.fos.backendprestation.repository.AdherentRepository;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.UrlResource;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.*;
+import java.util.stream.Collectors;
+
+@Service
+public class PretDemandeBackofficeService {
+
+    private static final ZoneId CASABLANCA = ZoneId.of("Africa/Casablanca");
+    private static final Set<String> PRIME_MONTHS = Set.of("2", "4", "6", "8", "10", "12");
+
+    @Value("${file.upload-dir:C:/upload}")
+    private String uploadDir;
+
+    private final PretDemandeRepository demandeRepo;
+    private final PretPrestationVersionRepository versionRepo;
+    private final PretPrestationRepository prestationRepo;
+    private final PretWorkflowEtapeRepository workflowRepo;
+    private final PretRegleEligibiliteRepository ruleRepo;
+    private final PretDemandeDocumentRepository demandeDocRepo;
+    private final PretDocumentVersionRepository docVersionRepo;
+    private final PretFichierStockeRepository fileRepo;
+    private final PretDemandeConsentementRepository consentRepo;
+    private final PretEvaluationRegleRepository evalRepo;
+    private final PretDemandeStatutHistoriqueRepository historyRepo;
+    private final PretContratRepository contratRepo;
+    private final PretEcheancierRepository echeancierRepo;
+    private final PretEcheanceRepository echeanceRepo;
+    private final AdherentRepository adherentRepo;
+    private final PretRoleService roleService;
+    private final ObjectMapper mapper;
+
+    public PretDemandeBackofficeService(
+            PretDemandeRepository demandeRepo,
+            PretPrestationVersionRepository versionRepo,
+            PretPrestationRepository prestationRepo,
+            PretWorkflowEtapeRepository workflowRepo,
+            PretRegleEligibiliteRepository ruleRepo,
+            PretDemandeDocumentRepository demandeDocRepo,
+            PretDocumentVersionRepository docVersionRepo,
+            PretFichierStockeRepository fileRepo,
+            PretDemandeConsentementRepository consentRepo,
+            PretEvaluationRegleRepository evalRepo,
+            PretDemandeStatutHistoriqueRepository historyRepo,
+            PretContratRepository contratRepo,
+            PretEcheancierRepository echeancierRepo,
+            PretEcheanceRepository echeanceRepo,
+            AdherentRepository adherentRepo,
+            PretRoleService roleService,
+            ObjectMapper mapper
+    ) {
+        this.demandeRepo = demandeRepo;
+        this.versionRepo = versionRepo;
+        this.prestationRepo = prestationRepo;
+        this.workflowRepo = workflowRepo;
+        this.ruleRepo = ruleRepo;
+        this.demandeDocRepo = demandeDocRepo;
+        this.docVersionRepo = docVersionRepo;
+        this.fileRepo = fileRepo;
+        this.consentRepo = consentRepo;
+        this.evalRepo = evalRepo;
+        this.historyRepo = historyRepo;
+        this.contratRepo = contratRepo;
+        this.echeancierRepo = echeancierRepo;
+        this.echeanceRepo = echeanceRepo;
+        this.adherentRepo = adherentRepo;
+        this.roleService = roleService;
+        this.mapper = mapper;
+    }
+
+    @Transactional(readOnly = true)
+    public List<BoDemandeListItem> listDemandes(String search, String status) {
+        List<PretDemande> all = demandeRepo.findAllByOrderByIdDesc();
+        String q = search != null ? search.trim().toLowerCase(Locale.ROOT) : "";
+        String stFilter = status != null && !"all".equalsIgnoreCase(status) ? status.trim().toUpperCase(Locale.ROOT) : "";
+
+        Map<Long, PretPrestationVersion> versions = versionRepo.findAll().stream()
+                .collect(Collectors.toMap(PretPrestationVersion::getId, v -> v));
+        Map<Long, PretPrestation> prestations = prestationRepo.findAll().stream()
+                .collect(Collectors.toMap(PretPrestation::getId, p -> p));
+        Map<Long, Adherent> adherents = adherentRepo.findAll().stream()
+                .collect(Collectors.toMap(Adherent::getId, a -> a));
+
+        List<BoDemandeListItem> items = new ArrayList<>();
+        for (PretDemande d : all) {
+            if (!stFilter.isEmpty() && !stFilter.equalsIgnoreCase(d.getStatus())) {
+                continue;
+            }
+            PretPrestationVersion ver = versions.get(d.getVersionId());
+            PretPrestation pres = ver != null ? prestations.get(ver.getPrestationId()) : null;
+            Adherent adh = adherents.get(d.getMemberId());
+            BoDemandeListItem item = toListItem(d, ver, pres, adh);
+
+            if (!q.isEmpty()) {
+                boolean matches = contains(item.dossierNumber(), q)
+                        || contains(item.memberName(), q)
+                        || contains(item.memberMatricule() != null ? String.valueOf(item.memberMatricule()) : null, q)
+                        || contains(item.prestationLabel(), q)
+                        || contains(item.prestationCode(), q);
+                if (!matches) continue;
+            }
+            items.add(item);
+        }
+        return items;
+    }
+
+    @Transactional(readOnly = true)
+    public BoDemandeDetail getDemandeDetail(Long demandeId, Authentication auth) {
+        PretDemande d = demandeRepo.findById(demandeId)
+                .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "DEMANDE_NOT_FOUND",
+                        "Demande introuvable."));
+        MyAccessResponse access = roleService.getAccessForUsername(auth.getName());
+        return buildDetail(d, access);
+    }
+
+    @Transactional
+    public BoDemandeDetail executeTransition(Long demandeId, ExecuteTransitionRequest req, Authentication auth) {
+        PretDemande d = demandeRepo.findById(demandeId)
+                .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "DEMANDE_NOT_FOUND",
+                        "Demande introuvable."));
+        MyAccessResponse access = roleService.getAccessForUsername(auth.getName());
+
+        List<PretWorkflowEtape> wfSteps = workflowRepo.findByVersionIdOrderByStepOrderAscIdAsc(d.getVersionId());
+        PretWorkflowEtape currentStep = wfSteps.stream()
+                .filter(w -> w.getCode().equalsIgnoreCase(d.getStatus()))
+                .findFirst()
+                .orElseThrow(() -> new PretApiException(HttpStatus.BAD_REQUEST, "WORKFLOW_STEP_NOT_FOUND",
+                        "Étape actuelle introuvable dans le workflow paramétré."));
+
+        List<TransitionItem> transitions = readTransitions(currentStep.getTransitionsJson());
+        TransitionItem chosen = transitions.stream()
+                .filter(t -> t.actionCode().equalsIgnoreCase(req.actionCode()))
+                .findFirst()
+                .orElseThrow(() -> new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_TRANSITION",
+                        "Action « " + req.actionCode() + " » non autorisée depuis le statut " + d.getStatus() + "."));
+
+        if (!hasTransitionPermission(access, chosen.requiredPermission())) {
+            throw new PretApiException(HttpStatus.FORBIDDEN, "FORBIDDEN_TRANSITION",
+                    "Vous ne disposez pas de la permission requise (" + chosen.requiredPermission() + ") pour cette action.");
+        }
+
+        if (chosen.requiresReason() && isBlank(req.reasonCode()) && isBlank(req.comment())) {
+            throw new PretApiException(HttpStatus.BAD_REQUEST, "REASON_REQUIRED",
+                    "Un motif est obligatoire pour exécuter cette action.");
+        }
+        if (chosen.requiresComment() && isBlank(req.comment()) && isBlank(req.reasonCode())) {
+            throw new PretApiException(HttpStatus.BAD_REQUEST, "COMMENT_REQUIRED",
+                    "Un commentaire est obligatoire pour exécuter cette action.");
+        }
+
+        String targetCode = chosen.targetStateCode().trim().toUpperCase(Locale.ROOT);
+        PretWorkflowEtape targetStep = wfSteps.stream()
+                .filter(w -> w.getCode().equalsIgnoreCase(targetCode))
+                .findFirst()
+                .orElse(null);
+
+        String prevStatus = d.getStatus();
+        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
+
+        String fullComment = buildComment(chosen.actionLabel(), req.reasonCode(), req.comment());
+        d.setStatus(targetCode);
+        d.setAssignedManagerId(access.userId());
+        d.setLastMessage(truncate(fullComment, 1000));
+        d.setUpdatedAtUtc(nowUtc);
+        demandeRepo.saveAndFlush(d);
+
+        PretDemandeStatutHistorique hist = new PretDemandeStatutHistorique();
+        hist.setRequestId(d.getId());
+        hist.setWorkflowStepId(targetStep != null ? targetStep.getId() : null);
+        hist.setPreviousStatus(prevStatus);
+        hist.setNewStatus(targetCode);
+        hist.setActorId(access.userId());
+        hist.setActorName(access.displayName());
+        hist.setActorRole(access.profil() != null ? access.profil().name() : "GESTIONNAIRE");
+        hist.setActionAtUtc(nowUtc);
+        hist.setComment(truncate(fullComment, 1000));
+        historyRepo.save(hist);
+
+        // If disbursed (VIRE) and it is a PRET with instalments, auto-generate Contract + Amortization Schedule
+        if ("VIRE".equalsIgnoreCase(targetCode)) {
+            generateContractAndScheduleIfNeeded(d);
+        }
+
+        return buildDetail(d, access);
+    }
+
+    public record BoFileDownload(Resource resource, String originalName, String contentType) {}
+
+    @Transactional(readOnly = true)
+    public BoFileDownload downloadFile(Long fileId) {
+        PretFichierStocke file = fileRepo.findById(fileId)
+                .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "FILE_NOT_FOUND",
+                        "Fichier introuvable."));
+        Path path = Paths.get(uploadDir, "pret", file.getStorageKey()).toAbsolutePath().normalize();
+        try {
+            Resource resource = new UrlResource(path.toUri());
+            if (!resource.exists() || !resource.isReadable()) {
+                throw new PretApiException(HttpStatus.NOT_FOUND, "FILE_MISSING",
+                        "Le fichier est introuvable sur le serveur.");
+            }
+            return new BoFileDownload(resource, file.getOriginalName(), file.getContentType());
+        } catch (IOException e) {
+            throw new PretApiException(HttpStatus.INTERNAL_SERVER_ERROR, "FILE_READ_ERROR",
+                    "Erreur de lecture du fichier.");
+        }
+    }
+
+    // ===== INTERNAL HELPERS =====
+
+    private void generateContractAndScheduleIfNeeded(PretDemande d) {
+        if (contratRepo.findByRequestId(d.getId()).isPresent()) return;
+        if (d.getInstalments() == null || d.getInstalments() <= 0) return; // Don — no repayment contract
+
+        PretPrestationVersion version = versionRepo.findById(d.getVersionId()).orElse(null);
+        LocalDate today = LocalDate.now(CASABLANCA);
+
+        PretContrat contrat = new PretContrat();
+        contrat.setContractNumber(String.format("CTR-%d-%06d", today.getYear(), d.getId()));
+        contrat.setRequestId(d.getId());
+        contrat.setGrantedAmount(d.getRequestedAmount() != null ? d.getRequestedAmount() : BigDecimal.ZERO);
+        contrat.setInstalments(d.getInstalments());
+        contrat.setRate(version != null && version.getAnnualRate() != null ? version.getAnnualRate() : BigDecimal.ZERO);
+        contrat.setFees(d.getProcessingFee() != null ? d.getProcessingFee() : BigDecimal.ZERO);
+        contrat.setInsurance(d.getInsuranceAmount() != null ? d.getInsuranceAmount() : BigDecimal.ZERO);
+        contrat.setContribution(d.getProcessingFee() != null ? d.getProcessingFee() : BigDecimal.ZERO);
+        contrat.setEffectiveDate(today);
+        contrat.setStatus("ACTIF");
+        PretContrat savedContrat = contratRepo.saveAndFlush(contrat);
+
+        PretEcheancier ech = new PretEcheancier();
+        ech.setContractId(savedContrat.getId());
+        ech.setVersion(1);
+        ech.setGeneratedDate(today);
+        PretEcheancier savedEch = echeancierRepo.saveAndFlush(ech);
+
+        boolean monthly = "PENSION".equalsIgnoreCase(d.getRepaymentMode())
+                || "SALAIRE".equalsIgnoreCase(d.getRepaymentMode());
+        int perYear = monthly ? 12 : 6;
+        double periodRate = contrat.getRate().doubleValue() / 100.0 / perYear;
+        int n = d.getInstalments();
+        BigDecimal balance = contrat.getGrantedAmount();
+        BigDecimal baseInstalment = d.getInstalmentAmount() != null && d.getInstalmentAmount().signum() > 0
+                ? d.getInstalmentAmount()
+                : balance.divide(BigDecimal.valueOf(n), 2, RoundingMode.HALF_UP);
+
+        LocalDate dueDate = nextDueDate(today, monthly);
+        for (int i = 1; i <= n; i++) {
+            BigDecimal interest = periodRate == 0.0
+                    ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+                    : balance.multiply(BigDecimal.valueOf(periodRate), MathContext.DECIMAL64).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal principal = (i == n) ? balance : baseInstalment.subtract(interest).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal amt = principal.add(interest).setScale(2, RoundingMode.HALF_UP);
+            balance = balance.subtract(principal).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+
+            PretEcheance line = new PretEcheance();
+            line.setScheduleId(savedEch.getId());
+            line.setNumber(i);
+            line.setDueDate(dueDate);
+            line.setAmount(amt);
+            line.setPrincipal(principal);
+            line.setCharges(interest);
+            line.setStatus("ATTENDUE");
+            echeanceRepo.save(line);
+
+            dueDate = monthly ? dueDate.plusMonths(1) : dueDate.plusMonths(2);
+        }
+    }
+
+    private LocalDate nextDueDate(LocalDate from, boolean monthly) {
+        LocalDate next = from.plusMonths(1).withDayOfMonth(1);
+        if (!monthly) {
+            while (!PRIME_MONTHS.contains(String.valueOf(next.getMonthValue()))) {
+                next = next.plusMonths(1);
+            }
+        }
+        return next.withDayOfMonth(next.lengthOfMonth());
+    }
+
+    private BoDemandeListItem toListItem(
+            PretDemande d,
+            PretPrestationVersion ver,
+            PretPrestation pres,
+            Adherent adh
+    ) {
+        PretWorkflowEtape wf = workflowRepo.findByVersionIdOrderByStepOrderAscIdAsc(d.getVersionId())
+                .stream()
+                .filter(w -> w.getCode().equalsIgnoreCase(d.getStatus()))
+                .findFirst()
+                .orElse(null);
+
+        String memberName = adh != null ? buildAdherentName(adh) : "Adhérent #" + d.getMemberId();
+        String memberGrade = d.getGradeSnapshot() != null
+                ? (d.getGradeSnapshot() >= 12 ? "HE" : "Échelle " + d.getGradeSnapshot())
+                : (adh != null && adh.getEchelle() != null ? "Échelle " + adh.getEchelle() : "—");
+
+        return new BoDemandeListItem(
+                d.getId(),
+                d.getDossierNumber() != null ? d.getDossierNumber() : "DOS-" + d.getId(),
+                d.getVersionId(),
+                pres != null ? pres.getCode() : null,
+                pres != null ? pres.getLabel() : "Prestation",
+                ver != null ? ver.getCampaignTitle() : null,
+                ver != null && ver.getNature() != null ? ver.getNature() : "PRET",
+                d.getMemberId(),
+                adh != null ? adh.getMatricule() : null,
+                memberName,
+                memberGrade,
+                d.getRequestedAmount(),
+                d.getInstalments(),
+                d.getInstalmentAmount(),
+                d.getNetDisbursed(),
+                d.getStatus(),
+                wf != null ? wf.getBackofficeLabel() : d.getStatus(),
+                wf != null ? wf.getFrontofficeLabel() : d.getStatus(),
+                wf != null ? wf.getResponsibleRole() : "CASE_MANAGER",
+                wf != null ? wf.getBadgeKind() : "neutral",
+                wf != null && wf.isFinalState(),
+                d.getSubmittedDate(),
+                d.getUpdatedAtUtc()
+        );
+    }
+
+    private BoDemandeDetail buildDetail(PretDemande d, MyAccessResponse access) {
+        PretPrestationVersion ver = versionRepo.findById(d.getVersionId()).orElse(null);
+        PretPrestation pres = ver != null ? prestationRepo.findById(ver.getPrestationId()).orElse(null) : null;
+        Adherent adh = adherentRepo.findById(d.getMemberId()).orElse(null);
+
+        BoDemandeListItem summary = toListItem(d, ver, pres, adh);
+        List<PretWorkflowEtape> wfSteps = workflowRepo.findByVersionIdOrderByStepOrderAscIdAsc(d.getVersionId());
+        Map<String, PretWorkflowEtape> wfByCode = wfSteps.stream()
+                .collect(Collectors.toMap(w -> w.getCode().toUpperCase(Locale.ROOT), w -> w, (a, b) -> a));
+
+        PretWorkflowEtape currentWf = wfByCode.get(d.getStatus().toUpperCase(Locale.ROOT));
+        List<BoAvailableTransition> transitions = currentWf == null ? List.of() :
+                readTransitions(currentWf.getTransitionsJson()).stream()
+                        .map(t -> {
+                            PretWorkflowEtape target = wfByCode.get(t.targetStateCode().toUpperCase(Locale.ROOT));
+                            return new BoAvailableTransition(
+                                    t.actionCode(),
+                                    t.actionLabel(),
+                                    t.targetStateCode(),
+                                    target != null ? target.getBackofficeLabel() : t.targetStateCode(),
+                                    t.requiredPermission(),
+                                    t.requiresReason(),
+                                    t.requiresComment(),
+                                    hasTransitionPermission(access, t.requiredPermission())
+                            );
+                        }).toList();
+
+        List<BoDemandeDocument> docs = demandeDocRepo.findByRequestIdOrderByIdAsc(d.getId()).stream()
+                .map(dd -> {
+                    List<PretDocumentVersion> vers = docVersionRepo
+                            .findByRequestDocumentIdOrderByVersionNumberDesc(dd.getId());
+                    PretDocumentVersion latest = vers.isEmpty() ? null : vers.get(0);
+                    PretFichierStocke file = latest != null ? fileRepo.findById(latest.getFileId()).orElse(null) : null;
+                    return new BoDemandeDocument(
+                            dd.getId(), dd.getRequiredDocumentId(), dd.getNature(), dd.isMandatory(),
+                            latest != null ? latest.getFileId() : null,
+                            file != null ? file.getOriginalName() : null,
+                            latest != null ? latest.getVersionNumber() : null,
+                            latest != null ? latest.getStatus() : null,
+                            latest != null ? latest.getUploadedAtUtc() : null
+                    );
+                }).toList();
+
+        List<BoDemandeConsent> consents = consentRepo.findByRequestIdOrderByIdAsc(d.getId()).stream()
+                .map(c -> new BoDemandeConsent(c.getId(), c.getConsentType(), c.isAccepted(), c.getConsentText(), c.getAcceptedAtUtc()))
+                .toList();
+
+        Map<Long, String> ruleLabels = ruleRepo.findByVersionIdOrderByDisplayOrderAscIdAsc(d.getVersionId()).stream()
+                .collect(Collectors.toMap(PretRegleEligibilite::getId, PretRegleEligibilite::getLabel, (a, b) -> a));
+
+        List<BoDemandeRuleEval> evals = evalRepo.findByRequestIdOrderByIdAsc(d.getId()).stream()
+                .map(e -> new BoDemandeRuleEval(
+                        e.getId(), e.getRuleId(), ruleLabels.getOrDefault(e.getRuleId(), "Règle #" + e.getRuleId()),
+                        e.getResult(), e.getExaminedValue(), e.getComment()
+                )).toList();
+
+        List<BoDemandeHistory> history = historyRepo.findByRequestIdOrderByActionAtUtcDescIdDesc(d.getId()).stream()
+                .map(h -> {
+                    PretWorkflowEtape st = wfByCode.get(h.getNewStatus().toUpperCase(Locale.ROOT));
+                    return new BoDemandeHistory(
+                            h.getId(), h.getPreviousStatus(), h.getNewStatus(),
+                            st != null ? st.getBackofficeLabel() : h.getNewStatus(),
+                            h.getActorName(), h.getActorRole(), h.getComment(), h.getActionAtUtc()
+                    );
+                }).toList();
+
+        BoContract contractDto = contratRepo.findByRequestId(d.getId())
+                .map(c -> {
+                    List<BoScheduleLine> lines = echeancierRepo
+                            .findFirstByContractIdOrderByVersionDesc(c.getId())
+                            .map(ech -> echeanceRepo.findByScheduleIdOrderByNumberAsc(ech.getId()).stream()
+                                    .map(l -> new BoScheduleLine(
+                                            l.getNumber(), l.getDueDate(), l.getAmount(),
+                                            l.getPrincipal(), l.getCharges(), l.getStatus()
+                                    )).toList())
+                            .orElse(List.of());
+                    return new BoContract(
+                            c.getId(), c.getContractNumber(), c.getGrantedAmount(), c.getInstalments(),
+                            c.getRate(), c.getFees(), c.getInsurance(), c.getContribution(),
+                            c.getEffectiveDate(), c.getStatus(), lines
+                    );
+                }).orElse(null);
+
+        String population = "ACTIVE";
+        if (adh != null) {
+            boolean retiredByPos = adh.getPosition() != null && adh.getPosition().getType() != null
+                    && adh.getPosition().getType().toUpperCase(Locale.ROOT).contains("RET");
+            boolean retiredByCat = adh.getCategorie_position() != null
+                    && adh.getCategorie_position().toUpperCase(Locale.ROOT).contains("RET");
+            boolean retiredByPension = (adh.getPension() != null && !adh.getPension().isBlank())
+                    || adh.getDate_retraite() != null;
+            if (retiredByPos || retiredByCat || retiredByPension) {
+                population = "RETIRED";
+            }
+        }
+
+        // Build ordered workflow progress stages for the visual progress bar
+        Set<String> visitedCodes = history.stream()
+                .map(h -> h.newStatus().toUpperCase(Locale.ROOT))
+                .collect(Collectors.toSet());
+        String currentUpper = d.getStatus().toUpperCase(Locale.ROOT);
+        final String pop = population;
+
+        List<BoWorkflowStage> workflowStages = wfSteps.stream()
+                .filter(w -> {
+                    String cond = w.getCondition() != null ? w.getCondition().toUpperCase(Locale.ROOT) : "ALL";
+                    if ("RETIRED".equals(cond) && !"RETIRED".equals(pop)) return false;
+                    if ("ACTIVE".equals(cond) && !"ACTIVE".equals(pop)) return false;
+                    // Hide exception/branch states (warning/danger) unless currently active or visited
+                    String bk = w.getBadgeKind() != null ? w.getBadgeKind().toLowerCase(Locale.ROOT) : "neutral";
+                    String codeU = w.getCode().toUpperCase(Locale.ROOT);
+                    boolean isBranch = "danger".equals(bk) || "warning".equals(bk) || "RESCAN".equals(codeU);
+                    return !isBranch || codeU.equals(currentUpper) || visitedCodes.contains(codeU);
+                })
+                .map(w -> {
+                    String codeU = w.getCode().toUpperCase(Locale.ROOT);
+                    String prog;
+                    if (codeU.equals(currentUpper)) {
+                        prog = "CURRENT";
+                    } else if (visitedCodes.contains(codeU)) {
+                        prog = "DONE";
+                    } else {
+                        prog = "UPCOMING";
+                    }
+                    return new BoWorkflowStage(
+                            w.getCode(),
+                            w.getBackofficeLabel(),
+                            w.getResponsibleRole(),
+                            w.getStepOrder(),
+                            w.getCondition(),
+                            w.getBadgeKind(),
+                            w.isInitialState(),
+                            w.isFinalState(),
+                            prog
+                    );
+                }).toList();
+
+        return new BoDemandeDetail(
+                summary,
+                adh != null ? adh.getEmail() : null,
+                adh != null ? adh.getGsm() : null,
+                adh != null ? adh.getCin() : null,
+                adh != null ? adh.getDirection() : null,
+                population,
+                d.getRibSnapshot(),
+                d.getGradeSnapshot(),
+                d.getRepaymentMode(),
+                d.getPurpose(),
+                d.getNotarySurname(),
+                d.getNotaryGivenName(),
+                d.getNotaryEmail(),
+                d.getNotaryPhone(),
+                d.getNotaryAddress(),
+                d.getNotaryRib(),
+                d.getProcessingFee(),
+                d.getInsuranceAmount(),
+                d.getStartDate(),
+                d.getEndDate(),
+                d.getLastMessage(),
+                readStringMap(d.getCustomParametersJson()),
+                docs,
+                consents,
+                evals,
+                history,
+                transitions,
+                workflowStages,
+                contractDto
+        );
+    }
+
+    private boolean hasTransitionPermission(MyAccessResponse access, String required) {
+        if (access == null) return false;
+        if (access.profil() == Profil.ADMIN) return true;
+        if (isBlank(required)) return true;
+        List<String> perms = access.permissions() != null ? access.permissions() : List.of();
+        if (perms.contains(required)) return true;
+        // Friendly aliases for seeded transitions
+        if ("business:review".equalsIgnoreCase(required) && perms.contains("requests:review")) return true;
+        if (required.toLowerCase(Locale.ROOT).startsWith("cmr:") && perms.contains("cmr:write")) return true;
+        if ("finance:return".equalsIgnoreCase(required) && perms.contains("finance:approve")) return true;
+        return false;
+    }
+
+    private List<TransitionItem> readTransitions(String json) {
+        if (isBlank(json)) return List.of();
+        try {
+            List<TransitionItem> list = mapper.readValue(json, new TypeReference<>() {});
+            return list != null ? list : List.of();
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    private Map<String, String> readStringMap(String json) {
+        if (isBlank(json)) return Map.of();
+        try {
+            Map<String, String> m = mapper.readValue(json, new TypeReference<>() {});
+            return m != null ? m : Map.of();
+        } catch (Exception e) {
+            return Map.of();
+        }
+    }
+
+    private static String buildAdherentName(Adherent a) {
+        if (!isBlank(a.getNom_prenom_adherent())) return a.getNom_prenom_adherent().trim();
+        String p = a.getPrenom_adherent() != null ? a.getPrenom_adherent().trim() : "";
+        String n = a.getNom_adherent() != null ? a.getNom_adherent().trim() : "";
+        String combined = (p + " " + n).trim();
+        return combined.isEmpty() ? "Adhérent #" + a.getMatricule() : combined;
+    }
+
+    private static String buildComment(String actionLabel, String reasonCode, String comment) {
+        List<String> parts = new ArrayList<>();
+        if (!isBlank(reasonCode)) parts.add("Motif : " + reasonCode.trim());
+        if (!isBlank(comment)) parts.add(comment.trim());
+        return parts.isEmpty() ? actionLabel : String.join(" — ", parts);
+    }
+
+    private static boolean contains(String haystack, String needle) {
+        return haystack != null && haystack.toLowerCase(Locale.ROOT).contains(needle);
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
+    }
+
+    private static String truncate(String s, int max) {
+        if (s == null) return null;
+        return s.length() <= max ? s : s.substring(0, max);
+    }
+}

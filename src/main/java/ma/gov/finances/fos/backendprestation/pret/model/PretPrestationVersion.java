@@ -79,6 +79,12 @@ public class PretPrestationVersion {
     @Column(name = "mode_traitement", length = 30)
     private String processingMode = "MANUAL";
 
+    @Column(name = "plafond_commun")
+    private Boolean sharedQuota = true;
+
+    @Column(name = "mode_plafond", length = 20)
+    private String quotaMode = "BUDGET";
+
     @Column(name = "autoriser_desistement", nullable = false)
     private boolean allowWithdrawal = true;
 
