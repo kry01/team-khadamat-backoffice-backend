@@ -21,6 +21,10 @@ public class PretRegleEligibilite {
     @Column(name = "type_regle", length = 50, nullable = false)
     private String ruleType;
 
+    /** Champ Adhérent / SituationAdherent ciblé pour les conditions personnalisées (ex: ADHERENT.DIRECTION, SITUATION.NBR_ENFANTS). */
+    @Column(name = "champ_adherent", length = 80)
+    private String adherentField;
+
     @Nationalized
     @Column(name = "libelle", length = 300, nullable = false)
     private String label;

@@ -257,6 +257,8 @@ public class PretAffecteSeeder implements ApplicationRunner {
                         "RANGE",
                         null,
                         null,
+                        null,
+                        null,
                         null
                 )
         );
@@ -670,7 +672,9 @@ public class PretAffecteSeeder implements ApplicationRunner {
                 null,
                 "MANUAL",
                 true,
-                "BUDGET"
+                "BUDGET",
+                null,
+                null
         );
     }
 }

@@ -64,6 +64,12 @@ public class PretPlageMontant {
     @Column(name = "budget_alloue", precision = 18, scale = 2)
     private BigDecimal allocatedBudget;
 
+    @Column(name = "ancien_budget_alloue", precision = 18, scale = 2)
+    private BigDecimal previousAllocatedBudget;
+
+    @Column(name = "augmentation_budget_alloue", precision = 18, scale = 2)
+    private BigDecimal allocatedBudgetAugmentation;
+
     @Column(name = "ordre", nullable = false)
     private Integer displayOrder = 1;
 }

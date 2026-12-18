@@ -67,7 +67,7 @@ public class PretParametricConfigHelper {
                 List.of("ENVOYE"),
                 List.of(),
                 List.of(
-                        new RangeItem(null, "Formule standard", null, null, null, "10000", "50000", "5000", 3, 1, null, "PRET", "ALL", "RANGE", null, null, null)
+                        new RangeItem(null, "Formule standard", null, null, null, "10000", "50000", "5000", 3, 1, null, "PRET", "ALL", "RANGE", null, null, null, null, null)
                 ),
                 List.of(
                         new RepaymentItem(null, "ACTIVE", "PRIME", 1, 18, "BIMONTHLY", null, null, null),
@@ -111,7 +111,9 @@ public class PretParametricConfigHelper {
                 null,
                 "MANUAL",
                 true,
-                "BUDGET"
+                "BUDGET",
+                null,
+                null
         );
     }
 
@@ -165,7 +167,9 @@ public class PretParametricConfigHelper {
                 c.placesDon(),
                 defaultUpper(c.processingMode(), "MANUAL"),
                 c.sharedQuota() != null ? c.sharedQuota() : true,
-                defaultUpper(c.quotaMode(), "BUDGET")
+                defaultUpper(c.quotaMode(), "BUDGET"),
+                c.previousBudget() != null && !c.previousBudget().isBlank() ? c.previousBudget() : null,
+                c.budgetAugmentation() != null && !c.budgetAugmentation().isBlank() ? c.budgetAugmentation() : null
         );
     }
 
@@ -196,6 +200,8 @@ public class PretParametricConfigHelper {
         pv.setProcessingMode(defaultUpper(cfg.processingMode(), "MANUAL"));
         pv.setSharedQuota(cfg.sharedQuota() != null ? cfg.sharedQuota() : true);
         pv.setQuotaMode(defaultUpper(cfg.quotaMode(), "BUDGET"));
+        pv.setPreviousBudget(optDecimal(cfg.previousBudget(), 2));
+        pv.setBudgetAugmentation(optDecimal(cfg.budgetAugmentation(), 2));
         pv.setAllowWithdrawal(cfg.allowWithdrawal());
         String wsStr = cfg.withdrawalStatuses().stream()
                 .filter(s -> s != null && !s.isBlank())
@@ -253,6 +259,8 @@ public class PretParametricConfigHelper {
             r.setPercentageRate("PERCENTAGE".equals(calcMode) ? pct : null);
             r.setAllocatedPlaces(item.allocatedPlaces());
             r.setAllocatedBudget(optDecimal(item.allocatedBudget(), 2));
+            r.setPreviousAllocatedBudget(optDecimal(item.previousAllocatedBudget(), 2));
+            r.setAllocatedBudgetAugmentation(optDecimal(item.allocatedBudgetAugmentation(), 2));
             r.setDisplayOrder(item.displayOrder() != null ? item.displayOrder() : idx);
             ranges.save(r);
             idx++;
@@ -337,6 +345,7 @@ public class PretParametricConfigHelper {
             String code = defaultUpper(item.code(), "RULE_" + idx);
             r.setCode(code);
             r.setRuleType(defaultUpper(item.ruleType(), "MEMBER_STATUS_REGULAR"));
+            r.setAdherentField(clean(item.adherentField()));
             r.setLabel(item.label() == null || item.label().isBlank() ? code : item.label().trim());
             r.setLabelAr(clean(item.labelAr()));
             r.setTargetPopulation(defaultUpper(item.targetPopulation(), "ALL"));
@@ -445,7 +454,9 @@ public class PretParametricConfigHelper {
                         defaultUpper(r.getCalculationMode(), "RANGE"),
                         str(r.getPercentageRate()),
                         r.getAllocatedPlaces(),
-                        str(r.getAllocatedBudget())
+                        str(r.getAllocatedBudget()),
+                        str(r.getPreviousAllocatedBudget()),
+                        str(r.getAllocatedBudgetAugmentation())
                 )).toList();
 
         List<RepaymentItem> repItems = repayments.findByVersionIdOrderByIdAsc(versionId).stream()
@@ -474,7 +485,8 @@ public class PretParametricConfigHelper {
                 .map(r -> new RuleItem(
                         r.getId(), r.getCode(), r.getRuleType(), r.getLabel(), r.getLabelAr(),
                         r.getTargetPopulation(), r.getOperator(), r.getReferenceValue(), r.getEffect(),
-                        r.getFailureMessage(), r.getFailureMessageAr(), r.getDisplayOrder(), r.isActive()
+                        r.getFailureMessage(), r.getFailureMessageAr(), r.getDisplayOrder(), r.isActive(),
+                        r.getAdherentField()
                 )).toList();
 
         List<DocumentItem> docItems = documents.findByVersionIdOrderByDisplayOrderAscIdAsc(versionId).stream()
@@ -528,7 +540,9 @@ public class PretParametricConfigHelper {
                 pv.getPlacesDon(),
                 defaultUpper(pv.getProcessingMode(), "MANUAL"),
                 pv.getSharedQuota() != null ? pv.getSharedQuota() : true,
-                defaultUpper(pv.getQuotaMode(), "BUDGET")
+                defaultUpper(pv.getQuotaMode(), "BUDGET"),
+                str(pv.getPreviousBudget()),
+                str(pv.getBudgetAugmentation())
         );
     }
 

@@ -85,6 +85,12 @@ public class PretPrestationVersion {
     @Column(name = "mode_plafond", length = 20)
     private String quotaMode = "BUDGET";
 
+    @Column(name = "ancien_budget", precision = 18, scale = 2)
+    private BigDecimal previousBudget;
+
+    @Column(name = "augmentation_budget", precision = 18, scale = 2)
+    private BigDecimal budgetAugmentation;
+
     @Column(name = "autoriser_desistement", nullable = false)
     private boolean allowWithdrawal = true;
 

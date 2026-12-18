@@ -155,6 +155,7 @@ public class PretReferentielInitializer implements ApplicationRunner {
                 {"releve", "Relevé (= 0)", "الكشف (= 0)"},
                 {"reste_karia", "Reste Karia (= 0)", "باقي كارية (= 0)"}
         });
+        ensureRule(18, "CUSTOM_ADHERENT_FIELD", "Condition personnalisée sur un champ Adhérent", "شرط مخصص على معطى من معطيات المنخرط", new String[][]{});
     }
 
     private void ensureRule(int order, String code, String labelFr, String labelAr, String[][] values) {

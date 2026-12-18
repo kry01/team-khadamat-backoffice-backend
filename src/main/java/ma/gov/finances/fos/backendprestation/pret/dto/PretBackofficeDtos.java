@@ -39,7 +39,9 @@ public final class PretBackofficeDtos {
             String calculationMode,
             String percentageRate,
             Integer allocatedPlaces,
-            String allocatedBudget
+            String allocatedBudget,
+            String previousAllocatedBudget,
+            String allocatedBudgetAugmentation
     ) {}
 
     public record RepaymentItem(
@@ -100,8 +102,28 @@ public final class PretBackofficeDtos {
             String failureMessage,
             String failureMessageAr,
             Integer displayOrder,
-            boolean active
-    ) {}
+            boolean active,
+            String adherentField
+    ) {
+        public RuleItem(
+                Long id,
+                String code,
+                String ruleType,
+                String label,
+                String labelAr,
+                String targetPopulation,
+                String operator,
+                String referenceValue,
+                String effect,
+                String failureMessage,
+                String failureMessageAr,
+                Integer displayOrder,
+                boolean active
+        ) {
+            this(id, code, ruleType, label, labelAr, targetPopulation, operator, referenceValue,
+                    effect, failureMessage, failureMessageAr, displayOrder, active, null);
+        }
+    }
 
     public record DocumentItem(
             Long id,
@@ -191,7 +213,9 @@ public final class PretBackofficeDtos {
             Integer placesDon,
             String processingMode,
             Boolean sharedQuota,
-            String quotaMode
+            String quotaMode,
+            String previousBudget,
+            String budgetAugmentation
     ) {}
 
     // ===== TYPE PRESTATION (STANDALONE TEMPLATE BLUEPRINT) =====
@@ -286,6 +310,7 @@ public final class PretBackofficeDtos {
             Long prestationId,
             Long versionId,
             Long versionLock,
+            boolean prestationActive,
             String templateLabel,
             String code,
             String label,

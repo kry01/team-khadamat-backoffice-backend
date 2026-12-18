@@ -161,6 +161,14 @@ public class PretPrestationService {
         PretPrestationVersion pv = versionRepository.findById(versionId)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "VERSION_NOT_FOUND", "Version de prestation introuvable."));
 
+        PretPrestation prestation = prestationRepository.findById(pv.getPrestationId())
+                .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
+
+        if ("PUBLIEE".equalsIgnoreCase(pv.getStatus()) && prestation.isActive()) {
+            throw new PretApiException(HttpStatus.CONFLICT, "PRESTATION_PUBLISHED_ACTIVE",
+                    "Cette prestation est publiée et active. Désactivez-la d’abord pour modifier son paramétrage ou son budget.");
+        }
+
         if (pv.getVersionLock() != null && request.versionLock() != null && !pv.getVersionLock().equals(request.versionLock())) {
             throw new PretApiException(HttpStatus.CONFLICT, "VERSION_CONFLICT",
                     "Cette version a été modifiée entre-temps par un autre utilisateur. Veuillez recharger la page.");
@@ -168,8 +176,6 @@ public class PretPrestationService {
 
         configHelper.applyConfigToVersion(pv, request.config(), false);
 
-        PretPrestation prestation = prestationRepository.findById(pv.getPrestationId())
-                .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
         PretPrestationVersion refreshed = versionRepository.findById(versionId).orElse(pv);
         return buildVersionDetail(prestation, refreshed);
     }
@@ -267,6 +273,7 @@ public class PretPrestationService {
                 prestation.getId(),
                 pv.getId(),
                 pv.getVersionLock() != null ? pv.getVersionLock() : 0L,
+                prestation.isActive(),
                 prestation.getTemplateLabel() != null ? prestation.getTemplateLabel() : "Personnalisé",
                 prestation.getCode(),
                 prestation.getLabel(),
