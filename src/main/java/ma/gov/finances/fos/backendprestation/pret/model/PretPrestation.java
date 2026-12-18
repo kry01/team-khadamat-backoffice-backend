@@ -19,8 +19,10 @@ public class PretPrestation {
     @Column(name = "version", nullable = false)
     private Long version;
 
-    @Column(name = "type_id", nullable = false)
-    private Long typeId;
+    /** Libellé statique du modèle (template) utilisé lors de la création — aucun lien dynamique. */
+    @Nationalized
+    @Column(name = "modele_type_libelle", length = 160)
+    private String templateLabel;
 
     @Column(name = "code", length = 50, nullable = false, unique = true)
     private String code;

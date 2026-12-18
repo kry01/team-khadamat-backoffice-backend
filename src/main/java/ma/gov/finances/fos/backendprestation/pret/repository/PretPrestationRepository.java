@@ -10,9 +10,6 @@ import java.util.Optional;
 @Repository
 public interface PretPrestationRepository extends JpaRepository<PretPrestation, Long> {
     List<PretPrestation> findAllByOrderByDisplayOrderAscIdAsc();
-    List<PretPrestation> findByTypeIdOrderByDisplayOrderAscIdAsc(Long typeId);
     Optional<PretPrestation> findByCodeIgnoreCase(String code);
     boolean existsByCodeIgnoreCase(String code);
-    boolean existsByTypeId(Long typeId);
-    long countByTypeId(Long typeId);
 }

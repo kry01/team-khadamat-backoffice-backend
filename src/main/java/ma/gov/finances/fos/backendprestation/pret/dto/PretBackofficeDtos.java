@@ -194,13 +194,7 @@ public final class PretBackofficeDtos {
             String quotaMode
     ) {}
 
-    // ===== TYPE PRESTATION (TEMPLATE BLUEPRINT) =====
-    public record LinkedPrestationBrief(
-            Long id,
-            String code,
-            String label
-    ) {}
-
+    // ===== TYPE PRESTATION (STANDALONE TEMPLATE BLUEPRINT) =====
     public record TypePrestationResponse(
             Long id,
             String code,
@@ -208,11 +202,6 @@ public final class PretBackofficeDtos {
             String labelAr,
             String description,
             String icon,
-            boolean archived,
-            LocalDateTime archivedAtUtc,
-            boolean previouslyUsed,
-            long linkedPrestationsCount,
-            List<LinkedPrestationBrief> linkedPrestations,
             int frontStepsCount,
             int workflowStepsCount,
             int customParamsCount,
@@ -229,16 +218,7 @@ public final class PretBackofficeDtos {
             ParametricConfigDto templateConfig
     ) {}
 
-    public record DuplicateTypeRequest(
-            @NotBlank @Size(max = 40) String code,
-            @NotBlank @Size(max = 160) String label,
-            @Size(max = 160) String labelAr,
-            @Size(max = 500) String description,
-            @Size(max = 40) String icon,
-            ParametricConfigDto templateConfig
-    ) {}
-
-    // ===== PRESTATION & VERSIONS =====
+    // ===== PRESTATION & VERSIONS (ISOLATED FROM TYPE TEMPLATES) =====
     public record VersionSummaryResponse(
             Long id,
             String versionNumber,
@@ -259,9 +239,7 @@ public final class PretBackofficeDtos {
     public record PrestationResponse(
             Long id,
             Long version,
-            Long typeId,
-            String typeCode,
-            String typeLabel,
+            String templateLabel,
             String code,
             String label,
             String labelAr,
@@ -276,12 +254,11 @@ public final class PretBackofficeDtos {
             Integer displayOrder,
             boolean active,
             LocalDateTime createdAtUtc,
-            List<VersionSummaryResponse> versions,
-            String autoArchivedTypeLabel
+            List<VersionSummaryResponse> versions
     ) {}
 
     public record SavePrestationRequest(
-            @NotNull Long typeId,
+            Long templateTypeId,
             @NotBlank @Size(max = 50) String code,
             @NotBlank @Size(max = 200) String label,
             @Size(max = 200) String labelAr,
@@ -294,24 +271,22 @@ public final class PretBackofficeDtos {
             @Size(max = 80) String badge,
             @Size(max = 80) String badgeAr,
             Integer displayOrder,
-            boolean active,
-            Boolean applyNewTypeConfig
+            boolean active
     ) {}
 
     public record CreateVersionRequest(
             @NotBlank @Size(max = 40) String versionNumber,
             @NotBlank @Size(max = 200) String campaignTitle,
             @Size(max = 200) String campaignTitleAr,
-            Long cloneFromVersionId
+            Long cloneFromVersionId,
+            Long templateTypeId
     ) {}
 
     public record VersionDetailResponse(
             Long prestationId,
             Long versionId,
             Long versionLock,
-            Long typeId,
-            String typeCode,
-            String typeLabel,
+            String templateLabel,
             String code,
             String label,
             String labelAr,
