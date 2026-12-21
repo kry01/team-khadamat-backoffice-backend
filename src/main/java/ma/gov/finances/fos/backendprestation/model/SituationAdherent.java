@@ -23,4 +23,5 @@ public class SituationAdherent {
     private Boolean beneficiairePretLogement;
     private Boolean beneficiaireProjetLogement;
     private Boolean beneficiaireRistourne;
+    private Double quotiteCessible;
 }

@@ -60,6 +60,7 @@ public class Adherent {
     private LocalDate date_deces;
     private String code_grade;
     private String statut_rib;
+    private LocalDate rib_date_validation;
     private LocalDate date_finadhesion;
     @Column(length = 5)
     private String code_residence;
