@@ -215,7 +215,8 @@ public final class PretBackofficeDtos {
             Boolean sharedQuota,
             String quotaMode,
             String previousBudget,
-            String budgetAugmentation
+            String budgetAugmentation,
+            Integer primeFirstDueShift
     ) {}
 
     // ===== TYPE PRESTATION (STANDALONE TEMPLATE BLUEPRINT) =====

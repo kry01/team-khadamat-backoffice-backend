@@ -272,7 +272,8 @@ public class PretDemandeBackofficeService {
                 ? d.getInstalmentAmount()
                 : balance.divide(BigDecimal.valueOf(n), 2, RoundingMode.HALF_UP);
 
-        LocalDate dueDate = nextDueDate(today, monthly);
+        LocalDate requestDate = d.getSubmittedDate() != null ? d.getSubmittedDate() : today;
+        LocalDate dueDate = nextDueDate(requestDate, monthly, version);
         for (int i = 1; i <= n; i++) {
             BigDecimal interest = periodRate == 0.0
                     ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
@@ -291,18 +292,47 @@ public class PretDemandeBackofficeService {
             line.setStatus("ATTENDUE");
             echeanceRepo.save(line);
 
-            dueDate = monthly ? dueDate.plusMonths(1) : dueDate.plusMonths(2);
+            LocalDate next = monthly ? dueDate.plusMonths(1) : dueDate.plusMonths(2);
+            dueDate = next.withDayOfMonth(next.lengthOfMonth());
         }
     }
 
-    private LocalDate nextDueDate(LocalDate from, boolean monthly) {
-        LocalDate next = from.plusMonths(1).withDayOfMonth(1);
-        if (!monthly) {
-            while (!PRIME_MONTHS.contains(String.valueOf(next.getMonthValue()))) {
-                next = next.plusMonths(1);
+    /** RG_BiMen_01 à RG_BiMen_04 : coupure du 21 du mois + décalage n pour traitement manuel. */
+    private LocalDate nextDueDate(LocalDate from, boolean monthly, PretPrestationVersion version) {
+        if (monthly) {
+            LocalDate next = from.plusMonths(1).withDayOfMonth(1);
+            return next.withDayOfMonth(next.lengthOfMonth());
+        }
+        int y = from.getYear();
+        int m = from.getMonthValue();
+        int day = from.getDayOfMonth();
+        LocalDate base;
+        if (m == 1 && day <= 21) {
+            base = LocalDate.of(y, 2, 1);
+        } else if ((m == 1 && day >= 22) || m == 2 || (m == 3 && day <= 21)) {
+            base = LocalDate.of(y, 4, 1);
+        } else if ((m == 3 && day >= 22) || m == 4 || (m == 5 && day <= 21)) {
+            base = LocalDate.of(y, 6, 1);
+        } else if ((m == 5 && day >= 22) || m == 6 || (m == 7 && day <= 21)) {
+            base = LocalDate.of(y, 8, 1);
+        } else if ((m == 7 && day >= 22) || m == 8 || (m == 9 && day <= 21)) {
+            base = LocalDate.of(y, 10, 1);
+        } else if ((m == 9 && day >= 22) || m == 10 || (m == 11 && day <= 21)) {
+            base = LocalDate.of(y, 12, 1);
+        } else {
+            base = LocalDate.of(y + 1, 2, 1);
+        }
+        int shift = 0;
+        if (version != null) {
+            String procMode = version.getProcessingMode() != null ? version.getProcessingMode().trim().toUpperCase(Locale.ROOT) : "MANUAL";
+            if (!"AUTOMATIC".equals(procMode) && version.getPrimeFirstDueShift() != null && version.getPrimeFirstDueShift() > 0) {
+                shift = version.getPrimeFirstDueShift();
             }
         }
-        return next.withDayOfMonth(next.lengthOfMonth());
+        if (shift > 0) {
+            base = base.plusMonths(shift * 2L);
+        }
+        return base.withDayOfMonth(base.lengthOfMonth());
     }
 
     private BoDemandeListItem toListItem(
@@ -439,7 +469,7 @@ public class PretDemandeBackofficeService {
             boolean retiredByCat = adh.getCategorie_position() != null
                     && adh.getCategorie_position().toUpperCase(Locale.ROOT).contains("RET");
             boolean retiredByPension = (adh.getPension() != null && !adh.getPension().isBlank())
-                    || adh.getDate_retraite() != null;
+                    || (adh.getDate_retraite() != null && !adh.getDate_retraite().isAfter(LocalDate.now(CASABLANCA)));
             if (retiredByPos || retiredByCat || retiredByPension) {
                 population = "RETIRED";
             }

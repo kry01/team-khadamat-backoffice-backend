@@ -113,7 +113,8 @@ public class PretParametricConfigHelper {
                 true,
                 "BUDGET",
                 null,
-                null
+                null,
+                0
         );
     }
 
@@ -169,7 +170,8 @@ public class PretParametricConfigHelper {
                 c.sharedQuota() != null ? c.sharedQuota() : true,
                 defaultUpper(c.quotaMode(), "BUDGET"),
                 c.previousBudget() != null && !c.previousBudget().isBlank() ? c.previousBudget() : null,
-                c.budgetAugmentation() != null && !c.budgetAugmentation().isBlank() ? c.budgetAugmentation() : null
+                c.budgetAugmentation() != null && !c.budgetAugmentation().isBlank() ? c.budgetAugmentation() : null,
+                c.primeFirstDueShift() != null && c.primeFirstDueShift() > 0 ? c.primeFirstDueShift() : 0
         );
     }
 
@@ -197,7 +199,11 @@ public class PretParametricConfigHelper {
         pv.setBudgetDon(optDecimal(cfg.budgetDon(), 2));
         pv.setPlacesPret(cfg.placesPret());
         pv.setPlacesDon(cfg.placesDon());
-        pv.setProcessingMode(defaultUpper(cfg.processingMode(), "MANUAL"));
+        String procMode = defaultUpper(cfg.processingMode(), "MANUAL");
+        pv.setProcessingMode(procMode);
+        pv.setPrimeFirstDueShift("AUTOMATIC".equals(procMode)
+                ? 0
+                : (cfg.primeFirstDueShift() != null && cfg.primeFirstDueShift() > 0 ? cfg.primeFirstDueShift() : 0));
         pv.setSharedQuota(cfg.sharedQuota() != null ? cfg.sharedQuota() : true);
         pv.setQuotaMode(defaultUpper(cfg.quotaMode(), "BUDGET"));
         pv.setPreviousBudget(optDecimal(cfg.previousBudget(), 2));
@@ -542,7 +548,8 @@ public class PretParametricConfigHelper {
                 pv.getSharedQuota() != null ? pv.getSharedQuota() : true,
                 defaultUpper(pv.getQuotaMode(), "BUDGET"),
                 str(pv.getPreviousBudget()),
-                str(pv.getBudgetAugmentation())
+                str(pv.getBudgetAugmentation()),
+                pv.getPrimeFirstDueShift() != null ? pv.getPrimeFirstDueShift() : 0
         );
     }
 

@@ -79,6 +79,10 @@ public class PretPrestationVersion {
     @Column(name = "mode_traitement", length = 30)
     private String processingMode = "MANUAL";
 
+    /** RG_BiMen_03 : nombre d'échéances bimestrielles de décalage (n) pour les prêts en traitement manuel. */
+    @Column(name = "decalage_echeances_prime")
+    private Integer primeFirstDueShift = 0;
+
     @Column(name = "plafond_commun")
     private Boolean sharedQuota = true;
 
