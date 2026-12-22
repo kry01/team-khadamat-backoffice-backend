@@ -530,8 +530,12 @@ public class PretDemandeBackofficeService {
 
         List<BoDemandeRuleEval> evals = evalRepo.findByRequestIdOrderByIdAsc(d.getId()).stream()
                 .map(e -> new BoDemandeRuleEval(
-                        e.getId(), e.getRuleId(), ruleLabels.getOrDefault(e.getRuleId(), "Règle #" + e.getRuleId()),
-                        e.getResult(), e.getExaminedValue(), e.getComment()
+                        e.getId(),
+                        e.getRuleId(),
+                        e.getRuleId() != null ? ruleLabels.getOrDefault(e.getRuleId(), "Règle #" + e.getRuleId()) : "Règle archivée",
+                        e.getResult(),
+                        e.getExaminedValue(),
+                        e.getComment()
                 )).toList();
 
         List<BoDemandeHistory> history = historyRepo.findByRequestIdOrderByActionAtUtcDescIdDesc(d.getId()).stream()

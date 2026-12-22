@@ -1,7 +1,10 @@
 package ma.gov.finances.fos.backendprestation.pret.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -16,6 +19,14 @@ public class PretEcheance {
 
     @Column(name = "echeancier_id", nullable = false)
     private Long scheduleId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "echeancier_id", insertable = false, updatable = false,
+            foreignKey = @ForeignKey(name = "fk_pret_echeance_echeancier"))
+    @JsonIgnore
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private PretEcheancier schedule;
 
     @Column(name = "numero", nullable = false)
     private Integer number;
