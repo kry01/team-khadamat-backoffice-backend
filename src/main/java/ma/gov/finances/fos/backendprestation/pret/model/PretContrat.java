@@ -1,7 +1,10 @@
 package ma.gov.finances.fos.backendprestation.pret.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -19,6 +22,14 @@ public class PretContrat {
 
     @Column(name = "demande_id", nullable = false, unique = true)
     private Long requestId;
+
+    @OneToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "demande_id", insertable = false, updatable = false,
+            foreignKey = @ForeignKey(name = "fk_pret_contrat_demande"))
+    @JsonIgnore
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private PretDemande demande;
 
     @Column(name = "montant_accorde", precision = 18, scale = 2, nullable = false)
     private BigDecimal grantedAmount;

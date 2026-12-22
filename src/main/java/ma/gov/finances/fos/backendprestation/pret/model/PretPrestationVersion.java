@@ -1,7 +1,10 @@
 package ma.gov.finances.fos.backendprestation.pret.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
 import org.hibernate.annotations.Nationalized;
 
 import java.math.BigDecimal;
@@ -23,6 +26,14 @@ public class PretPrestationVersion {
 
     @Column(name = "prestation_id", nullable = false)
     private Long prestationId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "prestation_id", insertable = false, updatable = false,
+            foreignKey = @ForeignKey(name = "fk_pret_version_prestation"))
+    @JsonIgnore
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private PretPrestation prestation;
 
     @Column(name = "version", length = 40, nullable = false)
     private String versionNumber;

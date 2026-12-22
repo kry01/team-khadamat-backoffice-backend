@@ -408,8 +408,12 @@ public class PretParametricConfigHelper {
         pv.setUpdatedAtUtc(LocalDateTime.now(ZoneOffset.UTC));
         versions.saveAndFlush(pv);
 
-        // 1. Amount Ranges
+        // 1. Amount Ranges & 2. Repayment Options
+        // Supprimer pret_option_remboursement AVANT pret_plage_montant (FK fk_pret_option_remb_plage)
         validateRangeBudgets(cfg);
+        validateRepaymentCeilings(nature, cfg.amountRanges(), cfg.repaymentOptions());
+        repayments.deleteByVersionId(versionId);
+        repayments.flush();
         ranges.deleteByVersionId(versionId);
         ranges.flush();
         List<Long> savedRangeIdsByIndex = new ArrayList<>();
@@ -468,10 +472,7 @@ public class PretParametricConfigHelper {
             idx++;
         }
 
-        // 2. Repayment Options
-        validateRepaymentCeilings(nature, cfg.amountRanges(), cfg.repaymentOptions());
-        repayments.deleteByVersionId(versionId);
-        repayments.flush();
+        // 2. Repayment Options (déjà purgées avant pret_plage_montant)
         for (RepaymentItem item : cfg.repaymentOptions()) {
             PretOptionRemboursement o = new PretOptionRemboursement();
             o.setVersionId(versionId);
@@ -784,14 +785,17 @@ public class PretParametricConfigHelper {
     }
 
     public void deleteAllChildrenOfVersion(Long versionId) {
-        ranges.deleteByVersionId(versionId);
+        // Respecter l'ordre enfant -> parent pour les clés étrangères
         repayments.deleteByVersionId(versionId);
+        repayments.flush();
+        ranges.deleteByVersionId(versionId);
         charges.deleteByVersionId(versionId);
         parameters.deleteByVersionId(versionId);
         rules.deleteByVersionId(versionId);
         documents.deleteByVersionId(versionId);
         frontSteps.deleteByVersionId(versionId);
         workflowSteps.deleteByVersionId(versionId);
+        ranges.flush();
     }
 
     public VersionSummaryResponse toVersionSummary(PretPrestationVersion v) {

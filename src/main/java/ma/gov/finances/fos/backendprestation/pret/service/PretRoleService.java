@@ -229,6 +229,7 @@ public class PretRoleService {
         }
 
         rolePermissionRepository.deleteByRoleId(id);
+        rolePermissionRepository.flush();
         roleRepository.delete(role);
     }
 

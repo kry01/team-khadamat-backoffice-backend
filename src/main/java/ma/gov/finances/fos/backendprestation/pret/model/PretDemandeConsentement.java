@@ -1,7 +1,10 @@
 package ma.gov.finances.fos.backendprestation.pret.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
 import org.hibernate.annotations.Nationalized;
 
 import java.time.LocalDateTime;
@@ -17,6 +20,14 @@ public class PretDemandeConsentement {
 
     @Column(name = "demande_id", nullable = false)
     private Long requestId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "demande_id", insertable = false, updatable = false,
+            foreignKey = @ForeignKey(name = "fk_pret_consentement_demande"))
+    @JsonIgnore
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private PretDemande demande;
 
     @Column(name = "type", length = 60, nullable = false)
     private String consentType;

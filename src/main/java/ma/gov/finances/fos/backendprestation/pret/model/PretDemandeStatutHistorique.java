@@ -1,8 +1,13 @@
 package ma.gov.finances.fos.backendprestation.pret.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
 import org.hibernate.annotations.Nationalized;
+import org.hibernate.annotations.OnDelete;
+import org.hibernate.annotations.OnDeleteAction;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -18,8 +23,25 @@ public class PretDemandeStatutHistorique {
     @Column(name = "demande_id", nullable = false)
     private Long requestId;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "demande_id", insertable = false, updatable = false,
+            foreignKey = @ForeignKey(name = "fk_pret_hist_demande"))
+    @JsonIgnore
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private PretDemande demande;
+
     @Column(name = "etape_id")
     private Long workflowStepId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "etape_id", insertable = false, updatable = false,
+            foreignKey = @ForeignKey(name = "fk_pret_hist_etape"))
+    @OnDelete(action = OnDeleteAction.SET_NULL)
+    @JsonIgnore
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private PretWorkflowEtape workflowStep;
 
     @Column(name = "ancien_statut", length = 40)
     private String previousStatus;

@@ -1,8 +1,13 @@
 package ma.gov.finances.fos.backendprestation.pret.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
+import lombok.ToString;
 import org.hibernate.annotations.Nationalized;
+import org.hibernate.annotations.OnDelete;
+import org.hibernate.annotations.OnDeleteAction;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -18,8 +23,25 @@ public class PretEvaluationRegle {
     @Column(name = "demande_id", nullable = false)
     private Long requestId;
 
-    @Column(name = "regle_id", nullable = false)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "demande_id", insertable = false, updatable = false,
+            foreignKey = @ForeignKey(name = "fk_pret_eval_demande"))
+    @JsonIgnore
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private PretDemande demande;
+
+    @Column(name = "regle_id")
     private Long ruleId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "regle_id", insertable = false, updatable = false,
+            foreignKey = @ForeignKey(name = "fk_pret_eval_regle"))
+    @OnDelete(action = OnDeleteAction.SET_NULL)
+    @JsonIgnore
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private PretRegleEligibilite rule;
 
     @Column(name = "resultat", length = 20, nullable = false)
     private String result;
