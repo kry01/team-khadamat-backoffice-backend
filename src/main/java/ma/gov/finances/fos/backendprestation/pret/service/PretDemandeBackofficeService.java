@@ -567,11 +567,23 @@ public class PretDemandeBackofficeService {
                 .map(c -> {
                     List<BoScheduleLine> lines = echeancierRepo
                             .findFirstByContractIdOrderByVersionDesc(c.getId())
-                            .map(ech -> echeanceRepo.findByScheduleIdOrderByNumberAsc(ech.getId()).stream()
-                                    .map(l -> new BoScheduleLine(
+                            .map(ech -> {
+                                List<PretEcheance> rawLines = echeanceRepo.findByScheduleIdOrderByNumberAsc(ech.getId());
+                                List<BoScheduleLine> built = new ArrayList<>(rawLines.size());
+                                BigDecimal rem = c.getGrantedAmount() != null
+                                        ? c.getGrantedAmount().setScale(2, RoundingMode.HALF_UP)
+                                        : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+                                for (PretEcheance l : rawLines) {
+                                    BigDecimal remBefore = rem;
+                                    BigDecimal princ = l.getPrincipal() != null ? l.getPrincipal() : BigDecimal.ZERO;
+                                    rem = rem.subtract(princ).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+                                    built.add(new BoScheduleLine(
                                             l.getNumber(), l.getDueDate(), l.getAmount(),
-                                            l.getPrincipal(), l.getCharges(), l.getStatus()
-                                    )).toList())
+                                            l.getPrincipal(), l.getCharges(), l.getStatus(), remBefore
+                                    ));
+                                }
+                                return built;
+                            })
                             .orElse(List.of());
                     return new BoContract(
                             c.getId(), c.getContractNumber(), c.getGrantedAmount(), c.getInstalments(),
@@ -579,6 +591,10 @@ public class PretDemandeBackofficeService {
                             c.getEffectiveDate(), c.getStatus(), lines
                     );
                 }).orElse(null);
+
+        List<BoScheduleLine> previewSchedule = contractDto != null
+                ? List.of()
+                : buildPreviewSchedule(d, ver);
 
         String population = "ACTIVE";
         if (adh != null) {
@@ -702,9 +718,65 @@ public class PretDemandeBackofficeService {
                 transitions,
                 workflowStages,
                 contractDto,
+                previewSchedule,
                 notaryRibPhase,
                 canEditNotaryRib
         );
+    }
+
+    private List<BoScheduleLine> buildPreviewSchedule(PretDemande d, PretPrestationVersion version) {
+        if (d.getInstalments() == null || d.getInstalments() <= 0) return List.of();
+        BigDecimal grantedAmount = d.getRequestedAmount() != null
+                ? d.getRequestedAmount().setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
+        if (grantedAmount.signum() <= 0) return List.of();
+
+        int n = d.getInstalments();
+        boolean monthly = "PENSION".equalsIgnoreCase(d.getRepaymentMode())
+                || "SALAIRE".equalsIgnoreCase(d.getRepaymentMode());
+        int perYear = monthly ? 12 : 6;
+        BigDecimal annualRate = version != null && version.getAnnualRate() != null
+                ? version.getAnnualRate()
+                : BigDecimal.ZERO;
+        double periodRate = annualRate.doubleValue() / 100.0 / perYear;
+
+        BigDecimal baseInstalment;
+        if (d.getInstalmentAmount() != null && d.getInstalmentAmount().signum() > 0) {
+            baseInstalment = d.getInstalmentAmount().setScale(2, RoundingMode.HALF_UP);
+        } else if (periodRate == 0.0) {
+            baseInstalment = grantedAmount.divide(BigDecimal.valueOf(n), 2, RoundingMode.HALF_UP);
+        } else {
+            double factor = Math.pow(1.0 + periodRate, n);
+            double raw = grantedAmount.doubleValue() * (periodRate * factor) / (factor - 1.0);
+            baseInstalment = BigDecimal.valueOf(raw).setScale(2, RoundingMode.HALF_UP);
+        }
+
+        LocalDate dueDate = d.getStartDate() != null
+                ? d.getStartDate()
+                : nextDueDate(d.getSubmittedDate() != null ? d.getSubmittedDate() : LocalDate.now(CASABLANCA), monthly, version);
+
+        List<BoScheduleLine> lines = new ArrayList<>(n);
+        BigDecimal balance = grantedAmount;
+        for (int i = 1; i <= n; i++) {
+            BigDecimal interest = periodRate == 0.0
+                    ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+                    : balance.multiply(BigDecimal.valueOf(periodRate), MathContext.DECIMAL64).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal principal;
+            BigDecimal lineAmt;
+            if (i == n) {
+                principal = balance;
+                lineAmt = principal.add(interest).setScale(2, RoundingMode.HALF_UP);
+            } else {
+                lineAmt = baseInstalment;
+                principal = lineAmt.subtract(interest).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+            }
+            BigDecimal remainingBeforeInstalment = balance.setScale(2, RoundingMode.HALF_UP);
+            balance = balance.subtract(principal).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+            lines.add(new BoScheduleLine(i, dueDate, lineAmt, principal, interest, "PRÉVISIONNELLE", remainingBeforeInstalment));
+            LocalDate next = monthly ? dueDate.plusMonths(1) : dueDate.plusMonths(2);
+            dueDate = next.withDayOfMonth(next.lengthOfMonth());
+        }
+        return lines;
     }
 
     private boolean hasTransitionPermission(MyAccessResponse access, String required) {
