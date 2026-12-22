@@ -451,6 +451,17 @@ public class PretDemandeBackofficeService {
                 ? (d.getGradeSnapshot() >= 12 ? "HE" : "Échelle " + d.getGradeSnapshot())
                 : (adh != null && adh.getEchelle() != null ? "Échelle " + adh.getEchelle() : "—");
 
+        boolean isDesiste = "DESISTE".equalsIgnoreCase(d.getStatus());
+        String boLabel = wf != null && !isBlank(wf.getBackofficeLabel()) && !"DESISTE".equalsIgnoreCase(wf.getBackofficeLabel().trim())
+                ? wf.getBackofficeLabel()
+                : (isDesiste ? "Désisté" : d.getStatus());
+        String foLabel = wf != null && !isBlank(wf.getFrontofficeLabel()) && !"DESISTE".equalsIgnoreCase(wf.getFrontofficeLabel().trim())
+                ? wf.getFrontofficeLabel()
+                : (isDesiste ? "Désisté" : d.getStatus());
+        String respRole = wf != null ? wf.getResponsibleRole() : (isDesiste ? "ADHERENT" : "CASE_MANAGER");
+        String badgeKind = wf != null ? wf.getBadgeKind() : (isDesiste ? "danger" : "neutral");
+        boolean isFinal = isDesiste || (wf != null && wf.isFinalState());
+
         return new BoDemandeListItem(
                 d.getId(),
                 d.getDossierNumber() != null ? d.getDossierNumber() : "DOS-" + d.getId(),
@@ -468,11 +479,11 @@ public class PretDemandeBackofficeService {
                 d.getInstalmentAmount(),
                 d.getNetDisbursed(),
                 d.getStatus(),
-                wf != null ? wf.getBackofficeLabel() : d.getStatus(),
-                wf != null ? wf.getFrontofficeLabel() : d.getStatus(),
-                wf != null ? wf.getResponsibleRole() : "CASE_MANAGER",
-                wf != null ? wf.getBadgeKind() : "neutral",
-                wf != null && wf.isFinalState(),
+                boLabel,
+                foLabel,
+                respRole,
+                badgeKind,
+                isFinal,
                 d.getSubmittedDate(),
                 d.getUpdatedAtUtc()
         );
@@ -540,10 +551,14 @@ public class PretDemandeBackofficeService {
 
         List<BoDemandeHistory> history = historyRepo.findByRequestIdOrderByActionAtUtcDescIdDesc(d.getId()).stream()
                 .map(h -> {
-                    PretWorkflowEtape st = wfByCode.get(h.getNewStatus().toUpperCase(Locale.ROOT));
+                    String newStatusUpper = h.getNewStatus() != null ? h.getNewStatus().toUpperCase(Locale.ROOT) : "";
+                    PretWorkflowEtape st = wfByCode.get(newStatusUpper);
+                    String label = st != null
+                            ? st.getBackofficeLabel()
+                            : ("DESISTE".equals(newStatusUpper) ? "Désisté" : h.getNewStatus());
                     return new BoDemandeHistory(
                             h.getId(), h.getPreviousStatus(), h.getNewStatus(),
-                            st != null ? st.getBackofficeLabel() : h.getNewStatus(),
+                            label,
                             h.getActorName(), h.getActorRole(), h.getComment(), h.getActionAtUtc()
                     );
                 }).toList();
@@ -579,45 +594,80 @@ public class PretDemandeBackofficeService {
         }
 
         // Build ordered workflow progress stages for the visual progress bar
-        Set<String> visitedCodes = history.stream()
-                .map(h -> h.newStatus().toUpperCase(Locale.ROOT))
-                .collect(Collectors.toSet());
-        String currentUpper = d.getStatus().toUpperCase(Locale.ROOT);
+        Set<String> visitedCodes = new HashSet<>();
+        for (BoDemandeHistory h : history) {
+            if (h.newStatus() != null && !h.newStatus().isBlank()) {
+                visitedCodes.add(h.newStatus().toUpperCase(Locale.ROOT));
+            }
+            if (h.previousStatus() != null && !h.previousStatus().isBlank()) {
+                visitedCodes.add(h.previousStatus().toUpperCase(Locale.ROOT));
+            }
+        }
+        String currentUpper = d.getStatus() != null ? d.getStatus().toUpperCase(Locale.ROOT) : "";
+        boolean isTerminalException = "DESISTE".equals(currentUpper)
+                || "REJETE".equals(currentUpper)
+                || "REJETE_METIER".equals(currentUpper);
         final String pop = population;
 
-        List<BoWorkflowStage> workflowStages = wfSteps.stream()
-                .filter(w -> {
-                    String cond = w.getCondition() != null ? w.getCondition().toUpperCase(Locale.ROOT) : "ALL";
-                    if ("RETIRED".equals(cond) && !"RETIRED".equals(pop)) return false;
-                    if ("ACTIVE".equals(cond) && !"ACTIVE".equals(pop)) return false;
-                    // Hide exception/branch states (warning/danger) unless currently active or visited
-                    String bk = w.getBadgeKind() != null ? w.getBadgeKind().toLowerCase(Locale.ROOT) : "neutral";
-                    String codeU = w.getCode().toUpperCase(Locale.ROOT);
-                    boolean isBranch = "danger".equals(bk) || "warning".equals(bk) || "RESCAN".equals(codeU);
-                    return !isBranch || codeU.equals(currentUpper) || visitedCodes.contains(codeU);
-                })
-                .map(w -> {
-                    String codeU = w.getCode().toUpperCase(Locale.ROOT);
-                    String prog;
-                    if (codeU.equals(currentUpper)) {
-                        prog = "CURRENT";
-                    } else if (visitedCodes.contains(codeU)) {
-                        prog = "DONE";
-                    } else {
-                        prog = "UPCOMING";
-                    }
-                    return new BoWorkflowStage(
-                            w.getCode(),
-                            w.getBackofficeLabel(),
-                            w.getResponsibleRole(),
-                            w.getStepOrder(),
-                            w.getCondition(),
-                            w.getBadgeKind(),
-                            w.isInitialState(),
-                            w.isFinalState(),
-                            prog
-                    );
-                }).toList();
+        List<BoWorkflowStage> workflowStages = new ArrayList<>(
+                wfSteps.stream()
+                        .filter(w -> {
+                            String cond = w.getCondition() != null ? w.getCondition().toUpperCase(Locale.ROOT) : "ALL";
+                            if ("RETIRED".equals(cond) && !"RETIRED".equals(pop)) return false;
+                            if ("ACTIVE".equals(cond) && !"ACTIVE".equals(pop)) return false;
+                            String codeU = w.getCode().toUpperCase(Locale.ROOT);
+                            if (isTerminalException) {
+                                // Show only stages actually reached + the current terminal exception stage
+                                return codeU.equals(currentUpper) || visitedCodes.contains(codeU);
+                            }
+                            // Hide exception/branch states (warning/danger) unless currently active or visited
+                            String bk = w.getBadgeKind() != null ? w.getBadgeKind().toLowerCase(Locale.ROOT) : "neutral";
+                            boolean isBranch = "danger".equals(bk) || "warning".equals(bk) || "RESCAN".equals(codeU);
+                            return !isBranch || codeU.equals(currentUpper) || visitedCodes.contains(codeU);
+                        })
+                        .map(w -> {
+                            String codeU = w.getCode().toUpperCase(Locale.ROOT);
+                            String prog;
+                            if (codeU.equals(currentUpper)) {
+                                prog = "CURRENT";
+                            } else if (visitedCodes.contains(codeU)) {
+                                prog = "DONE";
+                            } else {
+                                prog = "UPCOMING";
+                            }
+                            return new BoWorkflowStage(
+                                    w.getCode(),
+                                    w.getBackofficeLabel(),
+                                    w.getResponsibleRole(),
+                                    w.getStepOrder(),
+                                    w.getCondition(),
+                                    w.getBadgeKind(),
+                                    w.isInitialState(),
+                                    w.isFinalState(),
+                                    prog
+                            );
+                        }).toList()
+        );
+
+        // If member withdrew (DESISTE) on a prestation whose workflow has no explicit DESISTE step, append it as current final stage
+        if ("DESISTE".equals(currentUpper) && workflowStages.stream().noneMatch(st -> "DESISTE".equalsIgnoreCase(st.code()))) {
+            int nextOrder = workflowStages.stream()
+                    .map(BoWorkflowStage::stepOrder)
+                    .filter(Objects::nonNull)
+                    .max(Integer::compareTo)
+                    .orElse(0) + 1;
+            workflowStages.add(new BoWorkflowStage(
+                    "DESISTE",
+                    "Désisté",
+                    "ADHERENT",
+                    nextOrder,
+                    "ALL",
+                    "danger",
+                    false,
+                    true,
+                    "CURRENT"
+            ));
+        }
 
         String notaryRibPhase = resolveEffectiveNotaryPhase(ver);
         boolean canEditNotaryRib = !summary.finalState() && canManageNotaryRib(access);
