@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ma.gov.finances.fos.backendprestation.model.Adherent;
 import ma.gov.finances.fos.backendprestation.model.Profil;
+import ma.gov.finances.fos.backendprestation.model.SituationAdherent;
 import ma.gov.finances.fos.backendprestation.pret.dto.PretBackofficeDtos.MyAccessResponse;
 import ma.gov.finances.fos.backendprestation.pret.dto.PretBackofficeDtos.TransitionItem;
 import ma.gov.finances.fos.backendprestation.pret.dto.PretDemandeDtos.*;
@@ -11,6 +12,7 @@ import ma.gov.finances.fos.backendprestation.pret.exception.PretApiException;
 import ma.gov.finances.fos.backendprestation.pret.model.*;
 import ma.gov.finances.fos.backendprestation.pret.repository.*;
 import ma.gov.finances.fos.backendprestation.repository.AdherentRepository;
+import ma.gov.finances.fos.backendprestation.repository.SituationAdherentRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
@@ -37,6 +39,10 @@ public class PretDemandeBackofficeService {
 
     private static final ZoneId CASABLANCA = ZoneId.of("Africa/Casablanca");
     private static final Set<String> PRIME_MONTHS = Set.of("2", "4", "6", "8", "10", "12");
+    private static final Set<String> QC_RELEASING_STATUSES = Set.of(
+            "BROUILLON", "REJETE", "REJETE_METIER", "CONFIRMATION_REJETEE",
+            "DESISTE", "ANNULE", "SOLDE", "REMBOURSE_ANTICIPE"
+    );
 
     @Value("${file.upload-dir:C:/upload}")
     private String uploadDir;
@@ -57,6 +63,7 @@ public class PretDemandeBackofficeService {
     private final PretEcheancierRepository echeancierRepo;
     private final PretEcheanceRepository echeanceRepo;
     private final AdherentRepository adherentRepo;
+    private final SituationAdherentRepository situationRepo;
     private final PretRoleService roleService;
     private final ObjectMapper mapper;
 
@@ -77,6 +84,7 @@ public class PretDemandeBackofficeService {
             PretEcheancierRepository echeancierRepo,
             PretEcheanceRepository echeanceRepo,
             AdherentRepository adherentRepo,
+            SituationAdherentRepository situationRepo,
             PretRoleService roleService,
             ObjectMapper mapper
     ) {
@@ -96,6 +104,7 @@ public class PretDemandeBackofficeService {
         this.echeancierRepo = echeancierRepo;
         this.echeanceRepo = echeanceRepo;
         this.adherentRepo = adherentRepo;
+        this.situationRepo = situationRepo;
         this.roleService = roleService;
         this.mapper = mapper;
     }
@@ -303,6 +312,28 @@ public class PretDemandeBackofficeService {
         hist.setActionAtUtc(nowUtc);
         hist.setComment(truncate(fullComment, 1000));
         historyRepo.save(hist);
+
+        // Section 4 QC : Rejet métier/DAF, annulation, solde ou remboursement anticipé -> QC = QC + Montant de l'échéance
+        String prevUpper = prevStatus != null ? prevStatus.trim().toUpperCase(Locale.ROOT) : "";
+        String targetUpper = targetCode != null ? targetCode.trim().toUpperCase(Locale.ROOT) : "";
+        if (!QC_RELEASING_STATUSES.contains(prevUpper)
+                && QC_RELEASING_STATUSES.contains(targetUpper)
+                && "PRIME".equalsIgnoreCase(d.getRepaymentMode())
+                && d.getInstalmentAmount() != null
+                && d.getInstalmentAmount().signum() > 0) {
+            adherentRepo.findById(d.getMemberId()).ifPresent(adh -> {
+                if (adh.getMatricule() != null) {
+                    SituationAdherent sit = situationRepo.findSituationAdherentByMatricule(adh.getMatricule());
+                    if (sit != null && sit.getQuotiteCessible() != null) {
+                        BigDecimal updated = BigDecimal.valueOf(sit.getQuotiteCessible())
+                                .add(d.getInstalmentAmount())
+                                .setScale(2, RoundingMode.HALF_UP);
+                        sit.setQuotiteCessible(updated.doubleValue());
+                        situationRepo.save(sit);
+                    }
+                }
+            });
+        }
 
         // If disbursed (VIRE) and it is a PRET with instalments, auto-generate Contract + Amortization Schedule
         if ("VIRE".equalsIgnoreCase(targetCode)) {

@@ -77,10 +77,15 @@ public class PretPrestationService {
         }
 
         PretPrestation entity = new PretPrestation();
+        int requestedOrder = (request.displayOrder() != null && request.displayOrder() > 0)
+                ? request.displayOrder()
+                : (int) prestationRepository.count() + 1;
         applyFields(entity, request, normalizedCode);
+        entity.setDisplayOrder(requestedOrder);
         entity.setTemplateLabel(template != null ? template.getLabel() : "Personnalisé");
         entity.setCreatedAtUtc(LocalDateTime.now(ZoneOffset.UTC));
         PretPrestation saved = prestationRepository.saveAndFlush(entity);
+        reorderPrestations(saved, requestedOrder);
 
         int year = LocalDate.now().getYear();
         PretPrestationVersion draft = new PretPrestationVersion();
@@ -122,8 +127,13 @@ public class PretPrestationService {
                             "Une prestation avec le code '" + normalizedCode + "' existe déjà.");
                 });
 
+        int requestedOrder = (request.displayOrder() != null && request.displayOrder() > 0)
+                ? request.displayOrder()
+                : (entity.getDisplayOrder() != null && entity.getDisplayOrder() > 0 ? entity.getDisplayOrder() : 1);
         applyFields(entity, request, normalizedCode);
+        entity.setDisplayOrder(requestedOrder);
         PretPrestation saved = prestationRepository.saveAndFlush(entity);
+        reorderPrestations(saved, requestedOrder);
         return toResponse(saved);
     }
 
@@ -167,6 +177,8 @@ public class PretPrestationService {
         versionRepository.deleteByPrestationId(id);
         versionRepository.flush();
         prestationRepository.delete(entity);
+        prestationRepository.flush();
+        normalizeDisplayOrders();
     }
 
     private boolean wasEverPublished(PretPrestationVersion v) {
@@ -327,8 +339,47 @@ public class PretPrestationService {
         entity.setColor(defaultIfBlank(request.color(), "pink"));
         entity.setBadge(blankToNull(request.badge()));
         entity.setBadgeAr(blankToNull(request.badgeAr()));
-        entity.setDisplayOrder(request.displayOrder() != null ? request.displayOrder() : 1);
+        entity.setDisplayOrder(request.displayOrder() != null && request.displayOrder() > 0 ? request.displayOrder() : 1);
         entity.setActive(request.active());
+    }
+
+    /**
+     * Place la prestation cible à la position demandée (1-based) et décale automatiquement
+     * les autres prestations pour garantir des ordres d'affichage strictement uniques (1..N).
+     */
+    private void reorderPrestations(PretPrestation target, int requestedOrder) {
+        List<PretPrestation> all = new ArrayList<>(prestationRepository.findAllByOrderByDisplayOrderAscIdAsc());
+        all.removeIf(p -> Objects.equals(p.getId(), target.getId()));
+        int insertIndex = Math.max(0, Math.min(requestedOrder - 1, all.size()));
+        all.add(insertIndex, target);
+        List<PretPrestation> modified = new ArrayList<>();
+        for (int i = 0; i < all.size(); i++) {
+            PretPrestation p = all.get(i);
+            int expected = i + 1;
+            if (!Objects.equals(p.getDisplayOrder(), expected)) {
+                p.setDisplayOrder(expected);
+                modified.add(p);
+            }
+        }
+        if (!modified.isEmpty()) {
+            prestationRepository.saveAllAndFlush(modified);
+        }
+    }
+
+    private void normalizeDisplayOrders() {
+        List<PretPrestation> all = prestationRepository.findAllByOrderByDisplayOrderAscIdAsc();
+        List<PretPrestation> modified = new ArrayList<>();
+        for (int i = 0; i < all.size(); i++) {
+            PretPrestation p = all.get(i);
+            int expected = i + 1;
+            if (!Objects.equals(p.getDisplayOrder(), expected)) {
+                p.setDisplayOrder(expected);
+                modified.add(p);
+            }
+        }
+        if (!modified.isEmpty()) {
+            prestationRepository.saveAllAndFlush(modified);
+        }
     }
 
     private PrestationResponse toResponse(PretPrestation p) {
