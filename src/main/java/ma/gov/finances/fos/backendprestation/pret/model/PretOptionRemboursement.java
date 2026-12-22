@@ -39,4 +39,8 @@ public class PretOptionRemboursement {
 
     @Column(name = "montant_plafond", precision = 18, scale = 2)
     private BigDecimal amountCap;
+
+    /** Lien optionnel vers une formule/plage spécifique (pret_plage_montant.id). Null = applicable à toutes les formules. */
+    @Column(name = "plage_montant_id")
+    private Long rangeId;
 }

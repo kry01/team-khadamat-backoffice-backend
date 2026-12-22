@@ -675,7 +675,8 @@ public class PretAffecteSeeder implements ApplicationRunner {
                 "BUDGET",
                 null,
                 null,
-                0
+                0,
+                "NONE"
         );
     }
 }

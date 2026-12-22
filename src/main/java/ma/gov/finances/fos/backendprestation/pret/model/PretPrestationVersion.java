@@ -83,6 +83,10 @@ public class PretPrestationVersion {
     @Column(name = "decalage_echeances_prime")
     private Integer primeFirstDueShift = 0;
 
+    /** Phase de saisie du RIB du notaire par le gestionnaire métier : NONE | CREATION | COMPLEMENT. */
+    @Column(name = "phase_saisie_rib_notaire", length = 30)
+    private String notaryRibPhase = "NONE";
+
     @Column(name = "plafond_commun")
     private Boolean sharedQuota = true;
 

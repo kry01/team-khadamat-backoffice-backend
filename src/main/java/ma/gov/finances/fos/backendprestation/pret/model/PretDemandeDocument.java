@@ -15,7 +15,7 @@ public class PretDemandeDocument {
     @Column(name = "demande_id", nullable = false)
     private Long requestId;
 
-    @Column(name = "piece_id", nullable = false)
+    @Column(name = "piece_id")
     private Long requiredDocumentId;
 
     @Nationalized

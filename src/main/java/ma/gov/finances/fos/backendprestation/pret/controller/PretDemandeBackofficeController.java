@@ -63,6 +63,17 @@ public class PretDemandeBackofficeController {
     }
 
     @PreAuthorize("isAuthenticated()")
+    @PutMapping("/{id}/notary")
+    public ResponseEntity<BoDemandeDetail> updateNotaryInfo(
+            Authentication auth,
+            @PathVariable Long id,
+            @Valid @RequestBody UpdateNotaryRequest body
+    ) {
+        roleService.requirePermission(auth, "requests:read");
+        return ResponseEntity.ok(service.updateNotaryInfo(id, body, auth));
+    }
+
+    @PreAuthorize("isAuthenticated()")
     @GetMapping("/files/{fileId}")
     public ResponseEntity<Resource> downloadFile(
             Authentication auth,

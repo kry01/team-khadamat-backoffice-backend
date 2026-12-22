@@ -5,6 +5,7 @@ import ma.gov.finances.fos.backendprestation.pret.exception.PretApiException;
 import ma.gov.finances.fos.backendprestation.pret.model.PretPrestation;
 import ma.gov.finances.fos.backendprestation.pret.model.PretPrestationVersion;
 import ma.gov.finances.fos.backendprestation.pret.model.PretTypePrestation;
+import ma.gov.finances.fos.backendprestation.pret.repository.PretDemandeRepository;
 import ma.gov.finances.fos.backendprestation.pret.repository.PretPrestationRepository;
 import ma.gov.finances.fos.backendprestation.pret.repository.PretPrestationVersionRepository;
 import ma.gov.finances.fos.backendprestation.pret.repository.PretTypePrestationRepository;
@@ -27,17 +28,20 @@ public class PretPrestationService {
     private final PretPrestationRepository prestationRepository;
     private final PretTypePrestationRepository typeRepository;
     private final PretPrestationVersionRepository versionRepository;
+    private final PretDemandeRepository demandeRepository;
     private final PretParametricConfigHelper configHelper;
 
     public PretPrestationService(
             PretPrestationRepository prestationRepository,
             PretTypePrestationRepository typeRepository,
             PretPrestationVersionRepository versionRepository,
+            PretDemandeRepository demandeRepository,
             PretParametricConfigHelper configHelper
     ) {
         this.prestationRepository = prestationRepository;
         this.typeRepository = typeRepository;
         this.versionRepository = versionRepository;
+        this.demandeRepository = demandeRepository;
         this.configHelper = configHelper;
     }
 
@@ -138,12 +142,38 @@ public class PretPrestationService {
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
 
         List<PretPrestationVersion> versions = versionRepository.findByPrestationIdOrderByIdDesc(id);
+        boolean hasPublishedVersion = versions.stream().anyMatch(this::wasEverPublished);
+        if (hasPublishedVersion) {
+            throw new PretApiException(
+                    HttpStatus.CONFLICT,
+                    "PRESTATION_HAS_PUBLISHED_VERSION",
+                    "Suppression refusée : cette prestation possède une version déjà publiée. Utilisez « Masquer » (désactiver) à la place."
+            );
+        }
+
+        List<Long> versionIds = versions.stream().map(PretPrestationVersion::getId).toList();
+        long demandesCount = versionIds.isEmpty() ? 0 : demandeRepository.countByVersionIdIn(versionIds);
+        if (demandesCount > 0) {
+            throw new PretApiException(
+                    HttpStatus.CONFLICT,
+                    "PRESTATION_HAS_DEMANDES",
+                    "Suppression refusée : " + demandesCount + " demande(s) existent pour cette prestation. Utilisez « Masquer » (désactiver) à la place."
+            );
+        }
+
         for (PretPrestationVersion v : versions) {
             configHelper.deleteAllChildrenOfVersion(v.getId());
         }
         versionRepository.deleteByPrestationId(id);
         versionRepository.flush();
         prestationRepository.delete(entity);
+    }
+
+    private boolean wasEverPublished(PretPrestationVersion v) {
+        if (v == null) return false;
+        if (v.getPublishedAtUtc() != null) return true;
+        String st = v.getStatus() != null ? v.getStatus().trim().toUpperCase(Locale.ROOT) : "";
+        return "PUBLIEE".equals(st) || "CLOTUREE".equals(st);
     }
 
     // ===== VERSIONS & PARAMÉTRAGE COMPLET (TOTALEMENT ISOLÉ DES MODÈLES) =====
@@ -302,10 +332,14 @@ public class PretPrestationService {
     }
 
     private PrestationResponse toResponse(PretPrestation p) {
-        List<VersionSummaryResponse> versions = versionRepository.findByPrestationIdOrderByIdDesc(p.getId())
-                .stream()
+        List<PretPrestationVersion> versionEntities = versionRepository.findByPrestationIdOrderByIdDesc(p.getId());
+        List<VersionSummaryResponse> versions = versionEntities.stream()
                 .map(configHelper::toVersionSummary)
                 .toList();
+        List<Long> versionIds = versionEntities.stream().map(PretPrestationVersion::getId).toList();
+        long demandesCount = versionIds.isEmpty() ? 0 : demandeRepository.countByVersionIdIn(versionIds);
+        boolean hasPublished = versionEntities.stream().anyMatch(this::wasEverPublished);
+        boolean deletable = !hasPublished && demandesCount == 0;
 
         return new PrestationResponse(
                 p.getId(),
@@ -325,7 +359,9 @@ public class PretPrestationService {
                 p.getDisplayOrder(),
                 p.isActive(),
                 p.getCreatedAtUtc(),
-                versions
+                versions,
+                demandesCount,
+                deletable
         );
     }
 

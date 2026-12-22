@@ -53,8 +53,24 @@ public final class PretBackofficeDtos {
             String frequency,
             Integer minGrade,
             Integer maxGrade,
-            String amountCap
-    ) {}
+            String amountCap,
+            Long rangeId,
+            Integer rangeIndex
+    ) {
+        public RepaymentItem(
+                Long id,
+                String beneficiaryType,
+                String mode,
+                Integer minInstalments,
+                Integer maxInstalments,
+                String frequency,
+                Integer minGrade,
+                Integer maxGrade,
+                String amountCap
+        ) {
+            this(id, beneficiaryType, mode, minInstalments, maxInstalments, frequency, minGrade, maxGrade, amountCap, null, null);
+        }
+    }
 
     public record ChargeItem(
             Long id,
@@ -67,8 +83,29 @@ public final class PretBackofficeDtos {
             String beneficiaryType,
             String description,
             String descriptionAr,
-            boolean toConfirm
-    ) {}
+            boolean toConfirm,
+            String conditionField,
+            String conditionOperator,
+            String conditionValue,
+            String conditionValueMax
+    ) {
+        public ChargeItem(
+                Long id,
+                String code,
+                String chargeType,
+                String ratePercent,
+                String fixedAmount,
+                String minCapital,
+                String maxCapital,
+                String beneficiaryType,
+                String description,
+                String descriptionAr,
+                boolean toConfirm
+        ) {
+            this(id, code, chargeType, ratePercent, fixedAmount, minCapital, maxCapital,
+                    beneficiaryType, description, descriptionAr, toConfirm, null, null, null, null);
+        }
+    }
 
     public record CustomParamItem(
             Long id,
@@ -216,7 +253,8 @@ public final class PretBackofficeDtos {
             String quotaMode,
             String previousBudget,
             String budgetAugmentation,
-            Integer primeFirstDueShift
+            Integer primeFirstDueShift,
+            String notaryRibPhase
     ) {}
 
     // ===== TYPE PRESTATION (STANDALONE TEMPLATE BLUEPRINT) =====
@@ -279,7 +317,9 @@ public final class PretBackofficeDtos {
             Integer displayOrder,
             boolean active,
             LocalDateTime createdAtUtc,
-            List<VersionSummaryResponse> versions
+            List<VersionSummaryResponse> versions,
+            long demandesCount,
+            boolean deletable
     ) {}
 
     public record SavePrestationRequest(
