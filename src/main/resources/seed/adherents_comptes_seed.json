@@ -176,5 +176,37 @@
                         "isActive":  true,
                         "isAdmin":  false
                     }
-                ]
+                ],
+    "gestionnaires":  [
+                          {
+                              "matricule":  "100001",
+                              "nom":  "Admin",
+                              "prenom":  "FOS",
+                              "username":  "admin",
+                              "email":  "admin@fos.local",
+                              "password":  "$2a$12$kWtjMdSDoDgIVNGqLyL3hu.qDxJKM9SZ/WsshuQ1hWwsquTQenDE2",
+                              "profil":  "ADMIN",
+                              "actif":  true
+                          },
+                          {
+                              "matricule":  "10101010",
+                              "nom":  "BOUSSKRY",
+                              "prenom":  "Brahim",
+                              "username":  "Brahim",
+                              "email":  "brahimsecond@gmail.com",
+                              "password":  "$2a$12$BizrsfWJDAc0VQeIhAPAAunV/hCUUruc7ytAV5S2p5.Wn289jSj42",
+                              "profil":  "DPS",
+                              "actif":  true
+                          },
+                          {
+                              "matricule":  "DAF001",
+                              "nom":  "Azza",
+                              "prenom":  "Mohamed",
+                              "username":  "mohamed",
+                              "email":  null,
+                              "password":  "$2a$12$oYw9gLL.XI6mst6Mgb8Sne.Hsg0yEBpA697YsWawjWSe4dyYq6HSq",
+                              "profil":  "DAF",
+                              "actif":  true
+                          }
+                      ]
 }
