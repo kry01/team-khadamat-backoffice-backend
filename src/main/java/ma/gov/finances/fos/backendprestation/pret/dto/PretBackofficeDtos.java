@@ -39,7 +39,9 @@ public final class PretBackofficeDtos {
             String calculationMode,
             String percentageRate,
             Integer allocatedPlaces,
-            String allocatedBudget
+            String allocatedBudget,
+            String previousAllocatedBudget,
+            String allocatedBudgetAugmentation
     ) {}
 
     public record RepaymentItem(
@@ -51,8 +53,24 @@ public final class PretBackofficeDtos {
             String frequency,
             Integer minGrade,
             Integer maxGrade,
-            String amountCap
-    ) {}
+            String amountCap,
+            Long rangeId,
+            Integer rangeIndex
+    ) {
+        public RepaymentItem(
+                Long id,
+                String beneficiaryType,
+                String mode,
+                Integer minInstalments,
+                Integer maxInstalments,
+                String frequency,
+                Integer minGrade,
+                Integer maxGrade,
+                String amountCap
+        ) {
+            this(id, beneficiaryType, mode, minInstalments, maxInstalments, frequency, minGrade, maxGrade, amountCap, null, null);
+        }
+    }
 
     public record ChargeItem(
             Long id,
@@ -65,8 +83,29 @@ public final class PretBackofficeDtos {
             String beneficiaryType,
             String description,
             String descriptionAr,
-            boolean toConfirm
-    ) {}
+            boolean toConfirm,
+            String conditionField,
+            String conditionOperator,
+            String conditionValue,
+            String conditionValueMax
+    ) {
+        public ChargeItem(
+                Long id,
+                String code,
+                String chargeType,
+                String ratePercent,
+                String fixedAmount,
+                String minCapital,
+                String maxCapital,
+                String beneficiaryType,
+                String description,
+                String descriptionAr,
+                boolean toConfirm
+        ) {
+            this(id, code, chargeType, ratePercent, fixedAmount, minCapital, maxCapital,
+                    beneficiaryType, description, descriptionAr, toConfirm, null, null, null, null);
+        }
+    }
 
     public record CustomParamItem(
             Long id,
@@ -100,8 +139,28 @@ public final class PretBackofficeDtos {
             String failureMessage,
             String failureMessageAr,
             Integer displayOrder,
-            boolean active
-    ) {}
+            boolean active,
+            String adherentField
+    ) {
+        public RuleItem(
+                Long id,
+                String code,
+                String ruleType,
+                String label,
+                String labelAr,
+                String targetPopulation,
+                String operator,
+                String referenceValue,
+                String effect,
+                String failureMessage,
+                String failureMessageAr,
+                Integer displayOrder,
+                boolean active
+        ) {
+            this(id, code, ruleType, label, labelAr, targetPopulation, operator, referenceValue,
+                    effect, failureMessage, failureMessageAr, displayOrder, active, null);
+        }
+    }
 
     public record DocumentItem(
             Long id,
@@ -191,16 +250,14 @@ public final class PretBackofficeDtos {
             Integer placesDon,
             String processingMode,
             Boolean sharedQuota,
-            String quotaMode
+            String quotaMode,
+            String previousBudget,
+            String budgetAugmentation,
+            Integer primeFirstDueShift,
+            String notaryRibPhase
     ) {}
 
-    // ===== TYPE PRESTATION (TEMPLATE BLUEPRINT) =====
-    public record LinkedPrestationBrief(
-            Long id,
-            String code,
-            String label
-    ) {}
-
+    // ===== TYPE PRESTATION (STANDALONE TEMPLATE BLUEPRINT) =====
     public record TypePrestationResponse(
             Long id,
             String code,
@@ -208,11 +265,6 @@ public final class PretBackofficeDtos {
             String labelAr,
             String description,
             String icon,
-            boolean archived,
-            LocalDateTime archivedAtUtc,
-            boolean previouslyUsed,
-            long linkedPrestationsCount,
-            List<LinkedPrestationBrief> linkedPrestations,
             int frontStepsCount,
             int workflowStepsCount,
             int customParamsCount,
@@ -229,16 +281,7 @@ public final class PretBackofficeDtos {
             ParametricConfigDto templateConfig
     ) {}
 
-    public record DuplicateTypeRequest(
-            @NotBlank @Size(max = 40) String code,
-            @NotBlank @Size(max = 160) String label,
-            @Size(max = 160) String labelAr,
-            @Size(max = 500) String description,
-            @Size(max = 40) String icon,
-            ParametricConfigDto templateConfig
-    ) {}
-
-    // ===== PRESTATION & VERSIONS =====
+    // ===== PRESTATION & VERSIONS (ISOLATED FROM TYPE TEMPLATES) =====
     public record VersionSummaryResponse(
             Long id,
             String versionNumber,
@@ -259,9 +302,7 @@ public final class PretBackofficeDtos {
     public record PrestationResponse(
             Long id,
             Long version,
-            Long typeId,
-            String typeCode,
-            String typeLabel,
+            String templateLabel,
             String code,
             String label,
             String labelAr,
@@ -277,11 +318,12 @@ public final class PretBackofficeDtos {
             boolean active,
             LocalDateTime createdAtUtc,
             List<VersionSummaryResponse> versions,
-            String autoArchivedTypeLabel
+            long demandesCount,
+            boolean deletable
     ) {}
 
     public record SavePrestationRequest(
-            @NotNull Long typeId,
+            Long templateTypeId,
             @NotBlank @Size(max = 50) String code,
             @NotBlank @Size(max = 200) String label,
             @Size(max = 200) String labelAr,
@@ -294,24 +336,23 @@ public final class PretBackofficeDtos {
             @Size(max = 80) String badge,
             @Size(max = 80) String badgeAr,
             Integer displayOrder,
-            boolean active,
-            Boolean applyNewTypeConfig
+            boolean active
     ) {}
 
     public record CreateVersionRequest(
             @NotBlank @Size(max = 40) String versionNumber,
             @NotBlank @Size(max = 200) String campaignTitle,
             @Size(max = 200) String campaignTitleAr,
-            Long cloneFromVersionId
+            Long cloneFromVersionId,
+            Long templateTypeId
     ) {}
 
     public record VersionDetailResponse(
             Long prestationId,
             Long versionId,
             Long versionLock,
-            Long typeId,
-            String typeCode,
-            String typeLabel,
+            boolean prestationActive,
+            String templateLabel,
             String code,
             String label,
             String labelAr,

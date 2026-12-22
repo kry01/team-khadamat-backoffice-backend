@@ -48,54 +48,15 @@ public class PretTypePrestationController {
         return ResponseEntity.status(HttpStatus.CREATED).body(service.create(request));
     }
 
-    /** Cas 1 : Sauvegarde directe quand le type n'est lié à aucune prestation. */
     @PreAuthorize("isAuthenticated()")
     @PutMapping("/{id}")
-    public ResponseEntity<TypePrestationResponse> updateUnlinked(
+    public ResponseEntity<TypePrestationResponse> update(
             Authentication auth,
             @PathVariable Long id,
             @Valid @RequestBody SaveTypePrestationRequest request
     ) {
         roleService.requirePermission(auth, "configuration:write");
-        return ResponseEntity.ok(service.updateUnlinked(id, request));
-    }
-
-    /** Cas 2A : Enregistrer le type et appliquer les modifications sur toutes les prestations déjà liées. */
-    @PreAuthorize("isAuthenticated()")
-    @PutMapping("/{id}/apply-to-linked")
-    public ResponseEntity<TypePrestationResponse> updateAndApplyToLinked(
-            Authentication auth,
-            @PathVariable Long id,
-            @Valid @RequestBody SaveTypePrestationRequest request
-    ) {
-        roleService.requirePermission(auth, "configuration:write");
-        return ResponseEntity.ok(service.updateAndApplyToLinked(id, request));
-    }
-
-    /** Cas 2B : Dupliquer le type avec les nouvelles modifications sans toucher l'ancien type ni ses prestations liées. */
-    @PreAuthorize("isAuthenticated()")
-    @PostMapping("/{id}/duplicate-save")
-    public ResponseEntity<TypePrestationResponse> duplicateAndSave(
-            Authentication auth,
-            @PathVariable Long id,
-            @Valid @RequestBody DuplicateTypeRequest request
-    ) {
-        roleService.requirePermission(auth, "configuration:write");
-        return ResponseEntity.status(HttpStatus.CREATED).body(service.duplicateAndSave(id, request));
-    }
-
-    @PreAuthorize("isAuthenticated()")
-    @PostMapping("/{id}/archive")
-    public ResponseEntity<TypePrestationResponse> archive(Authentication auth, @PathVariable Long id) {
-        roleService.requirePermission(auth, "configuration:write");
-        return ResponseEntity.ok(service.archive(id));
-    }
-
-    @PreAuthorize("isAuthenticated()")
-    @PostMapping("/{id}/restore")
-    public ResponseEntity<TypePrestationResponse> restore(Authentication auth, @PathVariable Long id) {
-        roleService.requirePermission(auth, "configuration:write");
-        return ResponseEntity.ok(service.restore(id));
+        return ResponseEntity.ok(service.update(id, request));
     }
 
     @PreAuthorize("isAuthenticated()")

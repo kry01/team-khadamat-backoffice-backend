@@ -5,6 +5,7 @@ import ma.gov.finances.fos.backendprestation.pret.exception.PretApiException;
 import ma.gov.finances.fos.backendprestation.pret.model.PretPrestation;
 import ma.gov.finances.fos.backendprestation.pret.model.PretPrestationVersion;
 import ma.gov.finances.fos.backendprestation.pret.model.PretTypePrestation;
+import ma.gov.finances.fos.backendprestation.pret.repository.PretDemandeRepository;
 import ma.gov.finances.fos.backendprestation.pret.repository.PretPrestationRepository;
 import ma.gov.finances.fos.backendprestation.pret.repository.PretPrestationVersionRepository;
 import ma.gov.finances.fos.backendprestation.pret.repository.PretTypePrestationRepository;
@@ -27,48 +28,46 @@ public class PretPrestationService {
     private final PretPrestationRepository prestationRepository;
     private final PretTypePrestationRepository typeRepository;
     private final PretPrestationVersionRepository versionRepository;
+    private final PretDemandeRepository demandeRepository;
     private final PretParametricConfigHelper configHelper;
 
     public PretPrestationService(
             PretPrestationRepository prestationRepository,
             PretTypePrestationRepository typeRepository,
             PretPrestationVersionRepository versionRepository,
+            PretDemandeRepository demandeRepository,
             PretParametricConfigHelper configHelper
     ) {
         this.prestationRepository = prestationRepository;
         this.typeRepository = typeRepository;
         this.versionRepository = versionRepository;
+        this.demandeRepository = demandeRepository;
         this.configHelper = configHelper;
     }
 
     public List<PrestationResponse> listAll() {
-        Map<Long, PretTypePrestation> typeMap = new HashMap<>();
-        typeRepository.findAllByOrderByIdAsc().forEach(t -> typeMap.put(t.getId(), t));
-
         return prestationRepository.findAllByOrderByDisplayOrderAscIdAsc().stream()
-                .map(p -> toResponse(p, typeMap.get(p.getTypeId())))
+                .map(this::toResponse)
                 .toList();
     }
 
     public PrestationResponse getById(Long id) {
         PretPrestation entity = prestationRepository.findById(id)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
-        PretTypePrestation type = typeRepository.findById(entity.getTypeId()).orElse(null);
-        return toResponse(entity, type);
+        return toResponse(entity);
     }
 
     /**
-     * Crée une prestation et sa version brouillon initiale (ex: 2026.1) en héritant automatiquement
-     * de l'intégralité du paramétrage du type de prestation sélectionné.
+     * Crée une prestation et sa version brouillon initiale (ex: 2026.1) en copiant une seule fois
+     * la configuration du modèle (type template) choisi. Aucun lien n'est conservé avec le modèle.
      */
     @Transactional
     public PrestationResponse create(SavePrestationRequest request) {
-        PretTypePrestation type = typeRepository.findById(request.typeId())
-                .orElseThrow(() -> new PretApiException(HttpStatus.BAD_REQUEST, "TYPE_NOT_FOUND", "Le type de prestation sélectionné est introuvable."));
-
-        if (type.isArchived()) {
-            throw new PretApiException(HttpStatus.CONFLICT, "TYPE_ARCHIVED",
-                    "Impossible de créer une prestation à partir d'un type archivé.");
+        PretTypePrestation template = null;
+        if (request.templateTypeId() != null) {
+            template = typeRepository.findById(request.templateTypeId())
+                    .orElseThrow(() -> new PretApiException(HttpStatus.BAD_REQUEST, "TYPE_NOT_FOUND",
+                            "Le modèle (type template) sélectionné est introuvable."));
         }
 
         String normalizedCode = request.code().trim().toUpperCase();
@@ -77,13 +76,9 @@ public class PretPrestationService {
                     "Une prestation avec le code '" + normalizedCode + "' existe déjà.");
         }
 
-        if (!type.isPreviouslyUsed()) {
-            type.setPreviouslyUsed(true);
-            typeRepository.save(type);
-        }
-
         PretPrestation entity = new PretPrestation();
         applyFields(entity, request, normalizedCode);
+        entity.setTemplateLabel(template != null ? template.getLabel() : "Personnalisé");
         entity.setCreatedAtUtc(LocalDateTime.now(ZoneOffset.UTC));
         PretPrestation saved = prestationRepository.saveAndFlush(entity);
 
@@ -102,34 +97,22 @@ public class PretPrestationService {
         draft.setUpdatedAtUtc(LocalDateTime.now(ZoneOffset.UTC));
         PretPrestationVersion savedDraft = versionRepository.saveAndFlush(draft);
 
-        ParametricConfigDto inheritedCfg = configHelper.readTemplateConfig(
-                type.getTemplateConfigJson(),
-                saved.getLabel(),
-                saved.getDescription()
-        );
-        configHelper.applyConfigToVersion(savedDraft, inheritedCfg, true);
+        ParametricConfigDto initialCfg = template != null
+                ? configHelper.readTemplateConfig(template.getTemplateConfigJson(), saved.getLabel(), saved.getDescription())
+                : configHelper.defaultTemplateConfig(saved.getLabel(), saved.getDescription());
+        configHelper.applyConfigToVersion(savedDraft, initialCfg, true);
         if (saved.getDescription() != null && !saved.getDescription().isBlank()) {
             savedDraft.setDescription(saved.getDescription());
             versionRepository.saveAndFlush(savedDraft);
         }
 
-        return toResponse(saved, type);
+        return toResponse(saved);
     }
 
     @Transactional
     public PrestationResponse update(Long id, SavePrestationRequest request) {
         PretPrestation entity = prestationRepository.findById(id)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
-
-        Long oldTypeId = entity.getTypeId();
-        PretTypePrestation newType = typeRepository.findById(request.typeId())
-                .orElseThrow(() -> new PretApiException(HttpStatus.BAD_REQUEST, "TYPE_NOT_FOUND", "Le type de prestation sélectionné est introuvable."));
-
-        boolean typeChanged = !newType.getId().equals(oldTypeId);
-        if (typeChanged && newType.isArchived()) {
-            throw new PretApiException(HttpStatus.CONFLICT, "TYPE_ARCHIVED",
-                    "Impossible d'affecter un type de prestation archivé.");
-        }
 
         String normalizedCode = request.code().trim().toUpperCase();
         prestationRepository.findByCodeIgnoreCase(normalizedCode)
@@ -141,40 +124,7 @@ public class PretPrestationService {
 
         applyFields(entity, request, normalizedCode);
         PretPrestation saved = prestationRepository.saveAndFlush(entity);
-
-        if (!newType.isPreviouslyUsed()) {
-            newType.setPreviouslyUsed(true);
-            typeRepository.save(newType);
-        }
-
-        if (typeChanged && Boolean.TRUE.equals(request.applyNewTypeConfig())) {
-            ParametricConfigDto newCfg = configHelper.readTemplateConfig(
-                    newType.getTemplateConfigJson(),
-                    saved.getLabel(),
-                    saved.getDescription()
-            );
-            List<PretPrestationVersion> versions = versionRepository.findByPrestationIdOrderByIdDesc(saved.getId());
-            for (PretPrestationVersion v : versions) {
-                configHelper.applyConfigToVersion(v, newCfg, true);
-            }
-        }
-
-        String autoArchivedTypeLabel = null;
-        if (typeChanged && oldTypeId != null) {
-            long remainingOnOld = prestationRepository.countByTypeId(oldTypeId);
-            if (remainingOnOld == 0) {
-                PretTypePrestation oldType = typeRepository.findById(oldTypeId).orElse(null);
-                if (oldType != null && !oldType.isArchived()) {
-                    oldType.setArchived(true);
-                    oldType.setArchivedAtUtc(LocalDateTime.now(ZoneOffset.UTC));
-                    oldType.setPreviouslyUsed(true);
-                    typeRepository.saveAndFlush(oldType);
-                    autoArchivedTypeLabel = oldType.getLabel();
-                }
-            }
-        }
-
-        return toResponse(saved, newType, autoArchivedTypeLabel);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -183,8 +133,7 @@ public class PretPrestationService {
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
         entity.setActive(!entity.isActive());
         PretPrestation saved = prestationRepository.save(entity);
-        PretTypePrestation type = typeRepository.findById(saved.getTypeId()).orElse(null);
-        return toResponse(saved, type);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -193,6 +142,25 @@ public class PretPrestationService {
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
 
         List<PretPrestationVersion> versions = versionRepository.findByPrestationIdOrderByIdDesc(id);
+        boolean hasPublishedVersion = versions.stream().anyMatch(this::wasEverPublished);
+        if (hasPublishedVersion) {
+            throw new PretApiException(
+                    HttpStatus.CONFLICT,
+                    "PRESTATION_HAS_PUBLISHED_VERSION",
+                    "Suppression refusée : cette prestation possède une version déjà publiée. Utilisez « Masquer » (désactiver) à la place."
+            );
+        }
+
+        List<Long> versionIds = versions.stream().map(PretPrestationVersion::getId).toList();
+        long demandesCount = versionIds.isEmpty() ? 0 : demandeRepository.countByVersionIdIn(versionIds);
+        if (demandesCount > 0) {
+            throw new PretApiException(
+                    HttpStatus.CONFLICT,
+                    "PRESTATION_HAS_DEMANDES",
+                    "Suppression refusée : " + demandesCount + " demande(s) existent pour cette prestation. Utilisez « Masquer » (désactiver) à la place."
+            );
+        }
+
         for (PretPrestationVersion v : versions) {
             configHelper.deleteAllChildrenOfVersion(v.getId());
         }
@@ -201,26 +169,35 @@ public class PretPrestationService {
         prestationRepository.delete(entity);
     }
 
-    // ===== VERSIONS & PARAMÉTRAGE COMPLET (ISOLÉ DU TYPE PARENT) =====
+    private boolean wasEverPublished(PretPrestationVersion v) {
+        if (v == null) return false;
+        if (v.getPublishedAtUtc() != null) return true;
+        String st = v.getStatus() != null ? v.getStatus().trim().toUpperCase(Locale.ROOT) : "";
+        return "PUBLIEE".equals(st) || "CLOTUREE".equals(st);
+    }
+
+    // ===== VERSIONS & PARAMÉTRAGE COMPLET (TOTALEMENT ISOLÉ DES MODÈLES) =====
 
     public VersionDetailResponse getVersionDetail(Long versionId) {
         PretPrestationVersion pv = versionRepository.findById(versionId)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "VERSION_NOT_FOUND", "Version de prestation introuvable."));
         PretPrestation prestation = prestationRepository.findById(pv.getPrestationId())
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
-        PretTypePrestation type = typeRepository.findById(prestation.getTypeId()).orElse(null);
-        return buildVersionDetail(prestation, type, pv);
+        return buildVersionDetail(prestation, pv);
     }
 
-    /**
-     * Enregistre le paramétrage complet d'une version de prestation.
-     * Les modifications, ajouts ou suppressions restent strictement locaux à cette prestation
-     * et n'affectent jamais le type de prestation parent.
-     */
     @Transactional
     public VersionDetailResponse saveVersionFullConfig(Long versionId, SaveVersionFullRequest request) {
         PretPrestationVersion pv = versionRepository.findById(versionId)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "VERSION_NOT_FOUND", "Version de prestation introuvable."));
+
+        PretPrestation prestation = prestationRepository.findById(pv.getPrestationId())
+                .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
+
+        if ("PUBLIEE".equalsIgnoreCase(pv.getStatus()) && prestation.isActive()) {
+            throw new PretApiException(HttpStatus.CONFLICT, "PRESTATION_PUBLISHED_ACTIVE",
+                    "Cette prestation est publiée et active. Désactivez-la d’abord pour modifier son paramétrage ou son budget.");
+        }
 
         if (pv.getVersionLock() != null && request.versionLock() != null && !pv.getVersionLock().equals(request.versionLock())) {
             throw new PretApiException(HttpStatus.CONFLICT, "VERSION_CONFLICT",
@@ -229,18 +206,14 @@ public class PretPrestationService {
 
         configHelper.applyConfigToVersion(pv, request.config(), false);
 
-        PretPrestation prestation = prestationRepository.findById(pv.getPrestationId())
-                .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
-        PretTypePrestation type = typeRepository.findById(prestation.getTypeId()).orElse(null);
         PretPrestationVersion refreshed = versionRepository.findById(versionId).orElse(pv);
-        return buildVersionDetail(prestation, type, refreshed);
+        return buildVersionDetail(prestation, refreshed);
     }
 
     @Transactional
     public VersionDetailResponse createDraftVersion(Long prestationId, CreateVersionRequest request) {
         PretPrestation prestation = prestationRepository.findById(prestationId)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
-        PretTypePrestation type = typeRepository.findById(prestation.getTypeId()).orElse(null);
 
         String verNum = request.versionNumber().trim();
         if (versionRepository.existsByPrestationIdAndVersionNumberIgnoreCase(prestationId, verNum)) {
@@ -255,9 +228,17 @@ public class PretPrestationService {
                     .orElseThrow(() -> new PretApiException(HttpStatus.BAD_REQUEST, "SOURCE_VERSION_NOT_FOUND",
                             "La version source à cloner est introuvable."));
             sourceConfig = configHelper.readConfigFromVersion(sourceVer);
-        } else {
+        } else if (request.templateTypeId() != null) {
+            PretTypePrestation template = typeRepository.findById(request.templateTypeId())
+                    .orElseThrow(() -> new PretApiException(HttpStatus.BAD_REQUEST, "TYPE_NOT_FOUND",
+                            "Le modèle (type template) sélectionné est introuvable."));
             sourceConfig = configHelper.readTemplateConfig(
-                    type != null ? type.getTemplateConfigJson() : null,
+                    template.getTemplateConfigJson(),
+                    prestation.getLabel(),
+                    prestation.getDescription()
+            );
+        } else {
+            sourceConfig = configHelper.defaultTemplateConfig(
                     prestation.getLabel(),
                     prestation.getDescription()
             );
@@ -277,7 +258,7 @@ public class PretPrestationService {
 
         configHelper.applyConfigToVersion(savedDraft, sourceConfig, true);
         PretPrestationVersion refreshed = versionRepository.findById(savedDraft.getId()).orElse(savedDraft);
-        return buildVersionDetail(prestation, type, refreshed);
+        return buildVersionDetail(prestation, refreshed);
     }
 
     @Transactional
@@ -309,15 +290,10 @@ public class PretPrestationService {
 
         PretPrestation prestation = prestationRepository.findById(pv.getPrestationId())
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
-        PretTypePrestation type = typeRepository.findById(prestation.getTypeId()).orElse(null);
-        return buildVersionDetail(prestation, type, saved);
+        return buildVersionDetail(prestation, saved);
     }
 
-    private VersionDetailResponse buildVersionDetail(
-            PretPrestation prestation,
-            PretTypePrestation type,
-            PretPrestationVersion pv
-    ) {
+    private VersionDetailResponse buildVersionDetail(PretPrestation prestation, PretPrestationVersion pv) {
         List<VersionSummaryResponse> siblings = versionRepository.findByPrestationIdOrderByIdDesc(prestation.getId())
                 .stream()
                 .map(configHelper::toVersionSummary)
@@ -327,9 +303,8 @@ public class PretPrestationService {
                 prestation.getId(),
                 pv.getId(),
                 pv.getVersionLock() != null ? pv.getVersionLock() : 0L,
-                prestation.getTypeId(),
-                type != null ? type.getCode() : "PRETS",
-                type != null ? type.getLabel() : "Non défini",
+                prestation.isActive(),
+                prestation.getTemplateLabel() != null ? prestation.getTemplateLabel() : "Personnalisé",
                 prestation.getCode(),
                 prestation.getLabel(),
                 prestation.getLabelAr(),
@@ -341,7 +316,6 @@ public class PretPrestationService {
     }
 
     private void applyFields(PretPrestation entity, SavePrestationRequest request, String normalizedCode) {
-        entity.setTypeId(request.typeId());
         entity.setCode(normalizedCode);
         entity.setLabel(request.label().trim());
         entity.setLabelAr(blankToNull(request.labelAr()));
@@ -357,22 +331,20 @@ public class PretPrestationService {
         entity.setActive(request.active());
     }
 
-    private PrestationResponse toResponse(PretPrestation p, PretTypePrestation type) {
-        return toResponse(p, type, null);
-    }
-
-    private PrestationResponse toResponse(PretPrestation p, PretTypePrestation type, String autoArchivedTypeLabel) {
-        List<VersionSummaryResponse> versions = versionRepository.findByPrestationIdOrderByIdDesc(p.getId())
-                .stream()
+    private PrestationResponse toResponse(PretPrestation p) {
+        List<PretPrestationVersion> versionEntities = versionRepository.findByPrestationIdOrderByIdDesc(p.getId());
+        List<VersionSummaryResponse> versions = versionEntities.stream()
                 .map(configHelper::toVersionSummary)
                 .toList();
+        List<Long> versionIds = versionEntities.stream().map(PretPrestationVersion::getId).toList();
+        long demandesCount = versionIds.isEmpty() ? 0 : demandeRepository.countByVersionIdIn(versionIds);
+        boolean hasPublished = versionEntities.stream().anyMatch(this::wasEverPublished);
+        boolean deletable = !hasPublished && demandesCount == 0;
 
         return new PrestationResponse(
                 p.getId(),
                 p.getVersion(),
-                p.getTypeId(),
-                type != null ? type.getCode() : "PRETS",
-                type != null ? type.getLabel() : "Non défini",
+                p.getTemplateLabel() != null ? p.getTemplateLabel() : "Personnalisé",
                 p.getCode(),
                 p.getLabel(),
                 p.getLabelAr(),
@@ -388,7 +360,8 @@ public class PretPrestationService {
                 p.isActive(),
                 p.getCreatedAtUtc(),
                 versions,
-                autoArchivedTypeLabel
+                demandesCount,
+                deletable
         );
     }
 

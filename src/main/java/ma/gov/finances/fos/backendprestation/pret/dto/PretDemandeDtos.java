@@ -152,12 +152,23 @@ public final class PretDemandeDtos {
             List<BoDemandeHistory> history,
             List<BoAvailableTransition> availableTransitions,
             List<BoWorkflowStage> workflowStages,
-            BoContract contract
+            BoContract contract,
+            String notaryRibPhase,
+            boolean canEditNotaryRib
     ) {}
 
     public record ExecuteTransitionRequest(
             @NotBlank String actionCode,
             String reasonCode,
             String comment
+    ) {}
+
+    public record UpdateNotaryRequest(
+            String notarySurname,
+            String notaryGivenName,
+            String notaryEmail,
+            String notaryPhone,
+            String notaryAddress,
+            @NotBlank String notaryRib
     ) {}
 }

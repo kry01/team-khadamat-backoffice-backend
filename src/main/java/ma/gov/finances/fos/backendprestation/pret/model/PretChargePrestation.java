@@ -48,4 +48,20 @@ public class PretChargePrestation {
 
     @Column(name = "a_confirmer", nullable = false)
     private boolean toConfirm;
+
+    /** Variable du dossier conditionnant l'application de la charge : NONE | DURATION_YEARS | DURATION_MONTHS | INSTALMENTS | AMOUNT | GRADE | REPAYMENT_MODE. */
+    @Column(name = "condition_champ", length = 60)
+    private String conditionField;
+
+    /** Opérateur de condition : BETWEEN | GT | GTE | LT | LTE | EQ | NEQ. */
+    @Column(name = "condition_operateur", length = 20)
+    private String conditionOperator;
+
+    /** Valeur de référence (ou borne min si BETWEEN). */
+    @Column(name = "condition_val_min", length = 100)
+    private String conditionValue;
+
+    /** Borne max (utilisée si condition_operateur = BETWEEN). */
+    @Column(name = "condition_val_max", length = 100)
+    private String conditionValueMax;
 }

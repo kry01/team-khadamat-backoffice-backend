@@ -75,8 +75,6 @@ public class PretAffecteSeeder implements ApplicationRunner {
             t.setDescription("Modèle complet pour les prêts sociaux affectés sans intérêt avec validation métier, confirmation CMR pour les retraités et visa financier DAF.");
             t.setIcon("wallet");
             t.setTemplateConfigJson(configHelper.writeTemplateConfig(config));
-            t.setArchived(false);
-            t.setPreviouslyUsed(true);
             PretTypePrestation saved = typeRepository.saveAndFlush(t);
             log.info("[PretAffecteSeeder] Type de prestation '{}' créé (id={}).", TYPE_CODE, saved.getId());
             return saved;
@@ -88,7 +86,7 @@ public class PretAffecteSeeder implements ApplicationRunner {
         }
 
         PretPrestation prestation = new PretPrestation();
-        prestation.setTypeId(type.getId());
+        prestation.setTemplateLabel(type.getLabel());
         prestation.setCode(PRESTATION_CODE);
         prestation.setLabel("Prêt affecté");
         prestation.setLabelAr("السلف الاجتماعي المخصص");
@@ -116,11 +114,6 @@ public class PretAffecteSeeder implements ApplicationRunner {
         PretPrestationVersion savedVersion = versionRepository.saveAndFlush(version);
 
         configHelper.applyConfigToVersion(savedVersion, config, false);
-
-        if (!type.isPreviouslyUsed()) {
-            type.setPreviouslyUsed(true);
-            typeRepository.save(type);
-        }
 
         log.info("[PretAffecteSeeder] Prestation '{}' (id={}) et version '{}' (id={}, PUBLIEE) initialisées avec succès.",
                 PRESTATION_CODE, savedPrestation.getId(), VERSION_NUMBER, savedVersion.getId());
@@ -262,6 +255,8 @@ public class PretAffecteSeeder implements ApplicationRunner {
                         "PRET",
                         "ALL",
                         "RANGE",
+                        null,
+                        null,
                         null,
                         null,
                         null
@@ -677,7 +672,11 @@ public class PretAffecteSeeder implements ApplicationRunner {
                 null,
                 "MANUAL",
                 true,
-                "BUDGET"
+                "BUDGET",
+                null,
+                null,
+                0,
+                "NONE"
         );
     }
 }

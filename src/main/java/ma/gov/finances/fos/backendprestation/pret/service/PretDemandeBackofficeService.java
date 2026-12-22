@@ -45,6 +45,7 @@ public class PretDemandeBackofficeService {
     private final PretPrestationVersionRepository versionRepo;
     private final PretPrestationRepository prestationRepo;
     private final PretWorkflowEtapeRepository workflowRepo;
+    private final PretEtapeParcoursFrontRepository frontStepRepo;
     private final PretRegleEligibiliteRepository ruleRepo;
     private final PretDemandeDocumentRepository demandeDocRepo;
     private final PretDocumentVersionRepository docVersionRepo;
@@ -64,6 +65,7 @@ public class PretDemandeBackofficeService {
             PretPrestationVersionRepository versionRepo,
             PretPrestationRepository prestationRepo,
             PretWorkflowEtapeRepository workflowRepo,
+            PretEtapeParcoursFrontRepository frontStepRepo,
             PretRegleEligibiliteRepository ruleRepo,
             PretDemandeDocumentRepository demandeDocRepo,
             PretDocumentVersionRepository docVersionRepo,
@@ -82,6 +84,7 @@ public class PretDemandeBackofficeService {
         this.versionRepo = versionRepo;
         this.prestationRepo = prestationRepo;
         this.workflowRepo = workflowRepo;
+        this.frontStepRepo = frontStepRepo;
         this.ruleRepo = ruleRepo;
         this.demandeDocRepo = demandeDocRepo;
         this.docVersionRepo = docVersionRepo;
@@ -143,6 +146,67 @@ public class PretDemandeBackofficeService {
     }
 
     @Transactional
+    public BoDemandeDetail updateNotaryInfo(Long demandeId, UpdateNotaryRequest req, Authentication auth) {
+        PretDemande d = demandeRepo.findById(demandeId)
+                .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "DEMANDE_NOT_FOUND",
+                        "Demande introuvable."));
+        MyAccessResponse access = roleService.getAccessForUsername(auth.getName());
+        if (!canManageNotaryRib(access)) {
+            throw new PretApiException(HttpStatus.FORBIDDEN, "FORBIDDEN_NOTARY_EDIT",
+                    "Seul le gestionnaire métier (ou administrateur) est autorisé à saisir le RIB du notaire.");
+        }
+        String cleanRib = req.notaryRib() != null ? req.notaryRib().replaceAll("\\s+", "") : "";
+        if (!cleanRib.matches("\\d{24}")) {
+            throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_NOTARY_RIB",
+                    "Le RIB du notaire doit contenir exactement 24 chiffres.");
+        }
+
+        LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
+        d.setNotaryRib(cleanRib);
+        if (req.notarySurname() != null) d.setNotarySurname(req.notarySurname().trim());
+        if (req.notaryGivenName() != null) d.setNotaryGivenName(req.notaryGivenName().trim());
+        if (req.notaryEmail() != null) d.setNotaryEmail(req.notaryEmail().trim());
+        if (req.notaryPhone() != null) d.setNotaryPhone(req.notaryPhone().trim());
+        if (req.notaryAddress() != null) d.setNotaryAddress(req.notaryAddress().trim());
+        d.setUpdatedAtUtc(nowUtc);
+        demandeRepo.saveAndFlush(d);
+
+        PretDemandeStatutHistorique hist = new PretDemandeStatutHistorique();
+        hist.setRequestId(d.getId());
+        hist.setPreviousStatus(d.getStatus());
+        hist.setNewStatus(d.getStatus());
+        hist.setActorId(access.userId());
+        hist.setActorName(access.displayName());
+        hist.setActorRole(access.profil() != null ? access.profil().name() : "GESTIONNAIRE");
+        hist.setActionAtUtc(nowUtc);
+        hist.setComment("Saisie / mise à jour du RIB du notaire par le gestionnaire métier.");
+        historyRepo.save(hist);
+
+        return buildDetail(d, access);
+    }
+
+    private boolean canManageNotaryRib(MyAccessResponse access) {
+        if (access == null) return false;
+        if (access.profil() == Profil.ADMIN) return true;
+        List<String> perms = access.permissions() != null ? access.permissions() : List.of();
+        return perms.contains("business:approve") || perms.contains("business:review") || perms.contains("requests:review");
+    }
+
+    /** Retourne la phase configurée (CREATION | COMPLEMENT | NONE), avec fallback CREATION si une étape NOTARY_VALIDATION active existe. */
+    private String resolveEffectiveNotaryPhase(PretPrestationVersion ver) {
+        if (ver == null) return "NONE";
+        String configured = ver.getNotaryRibPhase() != null
+                ? ver.getNotaryRibPhase().trim().toUpperCase(Locale.ROOT)
+                : "NONE";
+        if (!"NONE".equals(configured) && !configured.isEmpty()) {
+            return configured;
+        }
+        boolean hasNotaryStep = frontStepRepo.findByVersionIdOrderByStepOrderAscIdAsc(ver.getId()).stream()
+                .anyMatch(s -> s.isActive() && "NOTARY_VALIDATION".equalsIgnoreCase(s.getStepType()));
+        return hasNotaryStep ? "CREATION" : "NONE";
+    }
+
+    @Transactional
     public BoDemandeDetail executeTransition(Long demandeId, ExecuteTransitionRequest req, Authentication auth) {
         PretDemande d = demandeRepo.findById(demandeId)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "DEMANDE_NOT_FOUND",
@@ -177,11 +241,46 @@ public class PretDemandeBackofficeService {
                     "Un commentaire est obligatoire pour exécuter cette action.");
         }
 
-        String targetCode = chosen.targetStateCode().trim().toUpperCase(Locale.ROOT);
+        String targetCode = chosen.targetStateCode() != null
+                ? chosen.targetStateCode().trim().toUpperCase(Locale.ROOT)
+                : "";
         PretWorkflowEtape targetStep = wfSteps.stream()
                 .filter(w -> w.getCode().equalsIgnoreCase(targetCode))
                 .findFirst()
-                .orElse(null);
+                .orElseThrow(() -> new PretApiException(HttpStatus.BAD_REQUEST, "TARGET_WORKFLOW_STEP_NOT_FOUND",
+                        "Le statut d’arrivée « " + targetCode
+                                + " » n’existe pas dans le workflow de cette prestation. Action refusée pour éviter le blocage du dossier."));
+
+        // Vérification de la saisie du RIB du notaire par le gestionnaire métier selon la phase paramétrée
+        boolean isNegativeTransition = targetCode.contains("REJET") || targetCode.contains("RESCAN")
+                || targetCode.contains("DESIST") || targetCode.contains("ANNUL")
+                || chosen.actionCode().toUpperCase(Locale.ROOT).contains("RETOUR");
+        if (!isNegativeTransition) {
+            PretPrestationVersion ver = versionRepo.findById(d.getVersionId()).orElse(null);
+            String notaryPhase = resolveEffectiveNotaryPhase(ver);
+            boolean hasValidNotaryRib = d.getNotaryRib() != null
+                    && d.getNotaryRib().replaceAll("\\s+", "").matches("\\d{24}");
+
+            if ("CREATION".equals(notaryPhase) && currentStep.isInitialState() && !hasValidNotaryRib) {
+                throw new PretApiException(HttpStatus.BAD_REQUEST, "NOTARY_RIB_REQUIRED",
+                        "Le RIB du notaire (24 chiffres) doit être saisi par le gestionnaire métier dès la création avant de valider cette étape.");
+            }
+            if ("COMPLEMENT".equals(notaryPhase) && !hasValidNotaryRib) {
+                String curCodeU = currentStep.getCode() != null ? currentStep.getCode().toUpperCase(Locale.ROOT) : "";
+                String targetRoleU = targetStep.getResponsibleRole() != null
+                        ? targetStep.getResponsibleRole().trim().toUpperCase(Locale.ROOT)
+                        : "";
+                boolean requiresNow = curCodeU.contains("COMPLEMENT")
+                        || "DAF_VALIDATOR".equals(targetRoleU)
+                        || targetCode.contains("DAF")
+                        || targetCode.equals("VIRE")
+                        || targetStep.isFinalState();
+                if (requiresNow) {
+                    throw new PretApiException(HttpStatus.BAD_REQUEST, "NOTARY_RIB_REQUIRED",
+                            "Le RIB du notaire (24 chiffres) doit être saisi par le gestionnaire métier avant de transmettre le dossier à la DAF.");
+                }
+            }
+        }
 
         String prevStatus = d.getStatus();
         LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
@@ -272,7 +371,8 @@ public class PretDemandeBackofficeService {
                 ? d.getInstalmentAmount()
                 : balance.divide(BigDecimal.valueOf(n), 2, RoundingMode.HALF_UP);
 
-        LocalDate dueDate = nextDueDate(today, monthly);
+        LocalDate requestDate = d.getSubmittedDate() != null ? d.getSubmittedDate() : today;
+        LocalDate dueDate = nextDueDate(requestDate, monthly, version);
         for (int i = 1; i <= n; i++) {
             BigDecimal interest = periodRate == 0.0
                     ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
@@ -291,18 +391,47 @@ public class PretDemandeBackofficeService {
             line.setStatus("ATTENDUE");
             echeanceRepo.save(line);
 
-            dueDate = monthly ? dueDate.plusMonths(1) : dueDate.plusMonths(2);
+            LocalDate next = monthly ? dueDate.plusMonths(1) : dueDate.plusMonths(2);
+            dueDate = next.withDayOfMonth(next.lengthOfMonth());
         }
     }
 
-    private LocalDate nextDueDate(LocalDate from, boolean monthly) {
-        LocalDate next = from.plusMonths(1).withDayOfMonth(1);
-        if (!monthly) {
-            while (!PRIME_MONTHS.contains(String.valueOf(next.getMonthValue()))) {
-                next = next.plusMonths(1);
+    /** RG_BiMen_01 à RG_BiMen_04 : coupure du 21 du mois + décalage n pour traitement manuel. */
+    private LocalDate nextDueDate(LocalDate from, boolean monthly, PretPrestationVersion version) {
+        if (monthly) {
+            LocalDate next = from.plusMonths(1).withDayOfMonth(1);
+            return next.withDayOfMonth(next.lengthOfMonth());
+        }
+        int y = from.getYear();
+        int m = from.getMonthValue();
+        int day = from.getDayOfMonth();
+        LocalDate base;
+        if (m == 1 && day <= 21) {
+            base = LocalDate.of(y, 2, 1);
+        } else if ((m == 1 && day >= 22) || m == 2 || (m == 3 && day <= 21)) {
+            base = LocalDate.of(y, 4, 1);
+        } else if ((m == 3 && day >= 22) || m == 4 || (m == 5 && day <= 21)) {
+            base = LocalDate.of(y, 6, 1);
+        } else if ((m == 5 && day >= 22) || m == 6 || (m == 7 && day <= 21)) {
+            base = LocalDate.of(y, 8, 1);
+        } else if ((m == 7 && day >= 22) || m == 8 || (m == 9 && day <= 21)) {
+            base = LocalDate.of(y, 10, 1);
+        } else if ((m == 9 && day >= 22) || m == 10 || (m == 11 && day <= 21)) {
+            base = LocalDate.of(y, 12, 1);
+        } else {
+            base = LocalDate.of(y + 1, 2, 1);
+        }
+        int shift = 0;
+        if (version != null) {
+            String procMode = version.getProcessingMode() != null ? version.getProcessingMode().trim().toUpperCase(Locale.ROOT) : "MANUAL";
+            if (!"AUTOMATIC".equals(procMode) && version.getPrimeFirstDueShift() != null && version.getPrimeFirstDueShift() > 0) {
+                shift = version.getPrimeFirstDueShift();
             }
         }
-        return next.withDayOfMonth(next.lengthOfMonth());
+        if (shift > 0) {
+            base = base.plusMonths(shift * 2L);
+        }
+        return base.withDayOfMonth(base.lengthOfMonth());
     }
 
     private BoDemandeListItem toListItem(
@@ -439,7 +568,7 @@ public class PretDemandeBackofficeService {
             boolean retiredByCat = adh.getCategorie_position() != null
                     && adh.getCategorie_position().toUpperCase(Locale.ROOT).contains("RET");
             boolean retiredByPension = (adh.getPension() != null && !adh.getPension().isBlank())
-                    || adh.getDate_retraite() != null;
+                    || (adh.getDate_retraite() != null && !adh.getDate_retraite().isAfter(LocalDate.now(CASABLANCA)));
             if (retiredByPos || retiredByCat || retiredByPension) {
                 population = "RETIRED";
             }
@@ -486,6 +615,9 @@ public class PretDemandeBackofficeService {
                     );
                 }).toList();
 
+        String notaryRibPhase = resolveEffectiveNotaryPhase(ver);
+        boolean canEditNotaryRib = !summary.finalState() && canManageNotaryRib(access);
+
         return new BoDemandeDetail(
                 summary,
                 adh != null ? adh.getEmail() : null,
@@ -515,7 +647,9 @@ public class PretDemandeBackofficeService {
                 history,
                 transitions,
                 workflowStages,
-                contractDto
+                contractDto,
+                notaryRibPhase,
+                canEditNotaryRib
         );
     }
 

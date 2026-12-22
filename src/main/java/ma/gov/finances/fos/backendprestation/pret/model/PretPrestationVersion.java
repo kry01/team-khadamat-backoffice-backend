@@ -79,11 +79,25 @@ public class PretPrestationVersion {
     @Column(name = "mode_traitement", length = 30)
     private String processingMode = "MANUAL";
 
+    /** RG_BiMen_03 : nombre d'échéances bimestrielles de décalage (n) pour les prêts en traitement manuel. */
+    @Column(name = "decalage_echeances_prime")
+    private Integer primeFirstDueShift = 0;
+
+    /** Phase de saisie du RIB du notaire par le gestionnaire métier : NONE | CREATION | COMPLEMENT. */
+    @Column(name = "phase_saisie_rib_notaire", length = 30)
+    private String notaryRibPhase = "NONE";
+
     @Column(name = "plafond_commun")
     private Boolean sharedQuota = true;
 
     @Column(name = "mode_plafond", length = 20)
     private String quotaMode = "BUDGET";
+
+    @Column(name = "ancien_budget", precision = 18, scale = 2)
+    private BigDecimal previousBudget;
+
+    @Column(name = "augmentation_budget", precision = 18, scale = 2)
+    private BigDecimal budgetAugmentation;
 
     @Column(name = "autoriser_desistement", nullable = false)
     private boolean allowWithdrawal = true;

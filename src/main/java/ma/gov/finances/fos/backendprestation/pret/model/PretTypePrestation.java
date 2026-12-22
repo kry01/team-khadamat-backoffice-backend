@@ -4,8 +4,6 @@ import jakarta.persistence.*;
 import lombok.Data;
 import org.hibernate.annotations.Nationalized;
 
-import java.time.LocalDateTime;
-
 @Entity
 @Data
 @Table(name = "pret_type_prestation", schema = "dbo")
@@ -35,21 +33,4 @@ public class PretTypePrestation {
     @Nationalized
     @Column(name = "template_config_json", columnDefinition = "NVARCHAR(MAX)")
     private String templateConfigJson;
-
-    @Column(name = "archive", columnDefinition = "BIT DEFAULT 0")
-    private Boolean archived = false;
-
-    @Column(name = "date_archivage")
-    private LocalDateTime archivedAtUtc;
-
-    @Column(name = "deja_utilise", columnDefinition = "BIT DEFAULT 0")
-    private Boolean previouslyUsed = false;
-
-    public boolean isArchived() {
-        return Boolean.TRUE.equals(archived);
-    }
-
-    public boolean isPreviouslyUsed() {
-        return Boolean.TRUE.equals(previouslyUsed);
-    }
 }
