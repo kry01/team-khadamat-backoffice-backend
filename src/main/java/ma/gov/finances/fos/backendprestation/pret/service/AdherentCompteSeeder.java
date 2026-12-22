@@ -2,8 +2,11 @@ package ma.gov.finances.fos.backendprestation.pret.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ma.gov.finances.fos.backendprestation.model.Adherent;
+import ma.gov.finances.fos.backendprestation.model.Gestionnaire;
+import ma.gov.finances.fos.backendprestation.model.Profil;
 import ma.gov.finances.fos.backendprestation.model.SituationAdherent;
 import ma.gov.finances.fos.backendprestation.repository.AdherentRepository;
+import ma.gov.finances.fos.backendprestation.repository.GestionnaireRepository;
 import ma.gov.finances.fos.backendprestation.repository.SituationAdherentRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,17 +41,20 @@ public class AdherentCompteSeeder implements ApplicationRunner {
 
     private final AdherentRepository adherentRepository;
     private final SituationAdherentRepository situationRepository;
+    private final GestionnaireRepository gestionnaireRepository;
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
 
     public AdherentCompteSeeder(
             AdherentRepository adherentRepository,
             SituationAdherentRepository situationRepository,
+            GestionnaireRepository gestionnaireRepository,
             JdbcTemplate jdbcTemplate,
             ObjectMapper objectMapper
     ) {
         this.adherentRepository = adherentRepository;
         this.situationRepository = situationRepository;
+        this.gestionnaireRepository = gestionnaireRepository;
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
     }
@@ -72,11 +78,12 @@ public class AdherentCompteSeeder implements ApplicationRunner {
 
         int createdAdherents = seedAdherents(bundle.adherents());
         int createdSituations = seedSituations(bundle.situations());
+        int createdGestionnaires = seedGestionnaires(bundle.gestionnaires());
         int createdComptes = seedComptesIfTableExists(bundle.comptes());
 
-        if (createdAdherents > 0 || createdSituations > 0 || createdComptes > 0) {
-            log.info("[AdherentCompteSeeder] Seed terminé : {} adhérent(s), {} situation(s), {} compte(s) créé(s).",
-                    createdAdherents, createdSituations, createdComptes);
+        if (createdAdherents > 0 || createdSituations > 0 || createdGestionnaires > 0 || createdComptes > 0) {
+            log.info("[AdherentCompteSeeder] Seed terminé : {} adhérent(s), {} situation(s), {} gestionnaire(s), {} compte(s) créé(s).",
+                    createdAdherents, createdSituations, createdGestionnaires, createdComptes);
         } else {
             log.debug("[AdherentCompteSeeder] Toutes les données de seed sont déjà présentes.");
         }
@@ -142,6 +149,30 @@ public class AdherentCompteSeeder implements ApplicationRunner {
             entity.setBeneficiaireRistourne(s.beneficiaireRistourne());
             entity.setQuotiteCessible(s.quotiteCessible());
             situationRepository.save(entity);
+            created++;
+        }
+        return created;
+    }
+
+    private int seedGestionnaires(List<GestionnaireSeed> items) {
+        if (items == null || items.isEmpty()) return 0;
+        int created = 0;
+        for (GestionnaireSeed g : items) {
+            if (g.username() == null || g.username().isBlank()) continue;
+            if (gestionnaireRepository.findByUsername(g.username()).isPresent()) {
+                continue;
+            }
+            Gestionnaire entity = new Gestionnaire();
+            entity.setMatricule(g.matricule());
+            entity.setNom(g.nom());
+            entity.setPrenom(g.prenom());
+            entity.setUsername(g.username());
+            entity.setEmail(g.email());
+            entity.setPassword(g.password());
+            entity.setProfil(Profil.valueOf(g.profil().trim().toUpperCase()));
+            entity.setActif(g.actif() != null ? g.actif() : true);
+            entity.setTentativesEchec(0);
+            gestionnaireRepository.save(entity);
             created++;
         }
         return created;
@@ -227,7 +258,19 @@ public class AdherentCompteSeeder implements ApplicationRunner {
     public record SeedBundle(
             List<AdherentSeed> adherents,
             List<SituationSeed> situations,
-            List<CompteSeed> comptes
+            List<CompteSeed> comptes,
+            List<GestionnaireSeed> gestionnaires
+    ) {}
+
+    public record GestionnaireSeed(
+            String matricule,
+            String nom,
+            String prenom,
+            String username,
+            String email,
+            String password,
+            String profil,
+            Boolean actif
     ) {}
 
     public record AdherentSeed(
