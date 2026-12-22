@@ -482,6 +482,17 @@ public class PretDemandeBackofficeService {
                 ? (d.getGradeSnapshot() >= 12 ? "HE" : "Échelle " + d.getGradeSnapshot())
                 : (adh != null && adh.getEchelle() != null ? "Échelle " + adh.getEchelle() : "—");
 
+        boolean isDesiste = "DESISTE".equalsIgnoreCase(d.getStatus());
+        String boLabel = wf != null && !isBlank(wf.getBackofficeLabel()) && !"DESISTE".equalsIgnoreCase(wf.getBackofficeLabel().trim())
+                ? wf.getBackofficeLabel()
+                : (isDesiste ? "Désisté" : d.getStatus());
+        String foLabel = wf != null && !isBlank(wf.getFrontofficeLabel()) && !"DESISTE".equalsIgnoreCase(wf.getFrontofficeLabel().trim())
+                ? wf.getFrontofficeLabel()
+                : (isDesiste ? "Désisté" : d.getStatus());
+        String respRole = wf != null ? wf.getResponsibleRole() : (isDesiste ? "ADHERENT" : "CASE_MANAGER");
+        String badgeKind = wf != null ? wf.getBadgeKind() : (isDesiste ? "danger" : "neutral");
+        boolean isFinal = isDesiste || (wf != null && wf.isFinalState());
+
         return new BoDemandeListItem(
                 d.getId(),
                 d.getDossierNumber() != null ? d.getDossierNumber() : "DOS-" + d.getId(),
@@ -499,11 +510,11 @@ public class PretDemandeBackofficeService {
                 d.getInstalmentAmount(),
                 d.getNetDisbursed(),
                 d.getStatus(),
-                wf != null ? wf.getBackofficeLabel() : d.getStatus(),
-                wf != null ? wf.getFrontofficeLabel() : d.getStatus(),
-                wf != null ? wf.getResponsibleRole() : "CASE_MANAGER",
-                wf != null ? wf.getBadgeKind() : "neutral",
-                wf != null && wf.isFinalState(),
+                boLabel,
+                foLabel,
+                respRole,
+                badgeKind,
+                isFinal,
                 d.getSubmittedDate(),
                 d.getUpdatedAtUtc()
         );
@@ -571,10 +582,14 @@ public class PretDemandeBackofficeService {
 
         List<BoDemandeHistory> history = historyRepo.findByRequestIdOrderByActionAtUtcDescIdDesc(d.getId()).stream()
                 .map(h -> {
-                    PretWorkflowEtape st = wfByCode.get(h.getNewStatus().toUpperCase(Locale.ROOT));
+                    String newStatusUpper = h.getNewStatus() != null ? h.getNewStatus().toUpperCase(Locale.ROOT) : "";
+                    PretWorkflowEtape st = wfByCode.get(newStatusUpper);
+                    String label = st != null
+                            ? st.getBackofficeLabel()
+                            : ("DESISTE".equals(newStatusUpper) ? "Désisté" : h.getNewStatus());
                     return new BoDemandeHistory(
                             h.getId(), h.getPreviousStatus(), h.getNewStatus(),
-                            st != null ? st.getBackofficeLabel() : h.getNewStatus(),
+                            label,
                             h.getActorName(), h.getActorRole(), h.getComment(), h.getActionAtUtc()
                     );
                 }).toList();
@@ -583,11 +598,23 @@ public class PretDemandeBackofficeService {
                 .map(c -> {
                     List<BoScheduleLine> lines = echeancierRepo
                             .findFirstByContractIdOrderByVersionDesc(c.getId())
-                            .map(ech -> echeanceRepo.findByScheduleIdOrderByNumberAsc(ech.getId()).stream()
-                                    .map(l -> new BoScheduleLine(
+                            .map(ech -> {
+                                List<PretEcheance> rawLines = echeanceRepo.findByScheduleIdOrderByNumberAsc(ech.getId());
+                                List<BoScheduleLine> built = new ArrayList<>(rawLines.size());
+                                BigDecimal rem = c.getGrantedAmount() != null
+                                        ? c.getGrantedAmount().setScale(2, RoundingMode.HALF_UP)
+                                        : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+                                for (PretEcheance l : rawLines) {
+                                    BigDecimal remBefore = rem;
+                                    BigDecimal princ = l.getPrincipal() != null ? l.getPrincipal() : BigDecimal.ZERO;
+                                    rem = rem.subtract(princ).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+                                    built.add(new BoScheduleLine(
                                             l.getNumber(), l.getDueDate(), l.getAmount(),
-                                            l.getPrincipal(), l.getCharges(), l.getStatus()
-                                    )).toList())
+                                            l.getPrincipal(), l.getCharges(), l.getStatus(), remBefore
+                                    ));
+                                }
+                                return built;
+                            })
                             .orElse(List.of());
                     return new BoContract(
                             c.getId(), c.getContractNumber(), c.getGrantedAmount(), c.getInstalments(),
@@ -595,6 +622,10 @@ public class PretDemandeBackofficeService {
                             c.getEffectiveDate(), c.getStatus(), lines
                     );
                 }).orElse(null);
+
+        List<BoScheduleLine> previewSchedule = contractDto != null
+                ? List.of()
+                : buildPreviewSchedule(d, ver);
 
         String population = "ACTIVE";
         if (adh != null) {
@@ -610,45 +641,80 @@ public class PretDemandeBackofficeService {
         }
 
         // Build ordered workflow progress stages for the visual progress bar
-        Set<String> visitedCodes = history.stream()
-                .map(h -> h.newStatus().toUpperCase(Locale.ROOT))
-                .collect(Collectors.toSet());
-        String currentUpper = d.getStatus().toUpperCase(Locale.ROOT);
+        Set<String> visitedCodes = new HashSet<>();
+        for (BoDemandeHistory h : history) {
+            if (h.newStatus() != null && !h.newStatus().isBlank()) {
+                visitedCodes.add(h.newStatus().toUpperCase(Locale.ROOT));
+            }
+            if (h.previousStatus() != null && !h.previousStatus().isBlank()) {
+                visitedCodes.add(h.previousStatus().toUpperCase(Locale.ROOT));
+            }
+        }
+        String currentUpper = d.getStatus() != null ? d.getStatus().toUpperCase(Locale.ROOT) : "";
+        boolean isTerminalException = "DESISTE".equals(currentUpper)
+                || "REJETE".equals(currentUpper)
+                || "REJETE_METIER".equals(currentUpper);
         final String pop = population;
 
-        List<BoWorkflowStage> workflowStages = wfSteps.stream()
-                .filter(w -> {
-                    String cond = w.getCondition() != null ? w.getCondition().toUpperCase(Locale.ROOT) : "ALL";
-                    if ("RETIRED".equals(cond) && !"RETIRED".equals(pop)) return false;
-                    if ("ACTIVE".equals(cond) && !"ACTIVE".equals(pop)) return false;
-                    // Hide exception/branch states (warning/danger) unless currently active or visited
-                    String bk = w.getBadgeKind() != null ? w.getBadgeKind().toLowerCase(Locale.ROOT) : "neutral";
-                    String codeU = w.getCode().toUpperCase(Locale.ROOT);
-                    boolean isBranch = "danger".equals(bk) || "warning".equals(bk) || "RESCAN".equals(codeU);
-                    return !isBranch || codeU.equals(currentUpper) || visitedCodes.contains(codeU);
-                })
-                .map(w -> {
-                    String codeU = w.getCode().toUpperCase(Locale.ROOT);
-                    String prog;
-                    if (codeU.equals(currentUpper)) {
-                        prog = "CURRENT";
-                    } else if (visitedCodes.contains(codeU)) {
-                        prog = "DONE";
-                    } else {
-                        prog = "UPCOMING";
-                    }
-                    return new BoWorkflowStage(
-                            w.getCode(),
-                            w.getBackofficeLabel(),
-                            w.getResponsibleRole(),
-                            w.getStepOrder(),
-                            w.getCondition(),
-                            w.getBadgeKind(),
-                            w.isInitialState(),
-                            w.isFinalState(),
-                            prog
-                    );
-                }).toList();
+        List<BoWorkflowStage> workflowStages = new ArrayList<>(
+                wfSteps.stream()
+                        .filter(w -> {
+                            String cond = w.getCondition() != null ? w.getCondition().toUpperCase(Locale.ROOT) : "ALL";
+                            if ("RETIRED".equals(cond) && !"RETIRED".equals(pop)) return false;
+                            if ("ACTIVE".equals(cond) && !"ACTIVE".equals(pop)) return false;
+                            String codeU = w.getCode().toUpperCase(Locale.ROOT);
+                            if (isTerminalException) {
+                                // Show only stages actually reached + the current terminal exception stage
+                                return codeU.equals(currentUpper) || visitedCodes.contains(codeU);
+                            }
+                            // Hide exception/branch states (warning/danger) unless currently active or visited
+                            String bk = w.getBadgeKind() != null ? w.getBadgeKind().toLowerCase(Locale.ROOT) : "neutral";
+                            boolean isBranch = "danger".equals(bk) || "warning".equals(bk) || "RESCAN".equals(codeU);
+                            return !isBranch || codeU.equals(currentUpper) || visitedCodes.contains(codeU);
+                        })
+                        .map(w -> {
+                            String codeU = w.getCode().toUpperCase(Locale.ROOT);
+                            String prog;
+                            if (codeU.equals(currentUpper)) {
+                                prog = "CURRENT";
+                            } else if (visitedCodes.contains(codeU)) {
+                                prog = "DONE";
+                            } else {
+                                prog = "UPCOMING";
+                            }
+                            return new BoWorkflowStage(
+                                    w.getCode(),
+                                    w.getBackofficeLabel(),
+                                    w.getResponsibleRole(),
+                                    w.getStepOrder(),
+                                    w.getCondition(),
+                                    w.getBadgeKind(),
+                                    w.isInitialState(),
+                                    w.isFinalState(),
+                                    prog
+                            );
+                        }).toList()
+        );
+
+        // If member withdrew (DESISTE) on a prestation whose workflow has no explicit DESISTE step, append it as current final stage
+        if ("DESISTE".equals(currentUpper) && workflowStages.stream().noneMatch(st -> "DESISTE".equalsIgnoreCase(st.code()))) {
+            int nextOrder = workflowStages.stream()
+                    .map(BoWorkflowStage::stepOrder)
+                    .filter(Objects::nonNull)
+                    .max(Integer::compareTo)
+                    .orElse(0) + 1;
+            workflowStages.add(new BoWorkflowStage(
+                    "DESISTE",
+                    "Désisté",
+                    "ADHERENT",
+                    nextOrder,
+                    "ALL",
+                    "danger",
+                    false,
+                    true,
+                    "CURRENT"
+            ));
+        }
 
         String notaryRibPhase = resolveEffectiveNotaryPhase(ver);
         boolean canEditNotaryRib = !summary.finalState() && canManageNotaryRib(access);
@@ -683,9 +749,65 @@ public class PretDemandeBackofficeService {
                 transitions,
                 workflowStages,
                 contractDto,
+                previewSchedule,
                 notaryRibPhase,
                 canEditNotaryRib
         );
+    }
+
+    private List<BoScheduleLine> buildPreviewSchedule(PretDemande d, PretPrestationVersion version) {
+        if (d.getInstalments() == null || d.getInstalments() <= 0) return List.of();
+        BigDecimal grantedAmount = d.getRequestedAmount() != null
+                ? d.getRequestedAmount().setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
+        if (grantedAmount.signum() <= 0) return List.of();
+
+        int n = d.getInstalments();
+        boolean monthly = "PENSION".equalsIgnoreCase(d.getRepaymentMode())
+                || "SALAIRE".equalsIgnoreCase(d.getRepaymentMode());
+        int perYear = monthly ? 12 : 6;
+        BigDecimal annualRate = version != null && version.getAnnualRate() != null
+                ? version.getAnnualRate()
+                : BigDecimal.ZERO;
+        double periodRate = annualRate.doubleValue() / 100.0 / perYear;
+
+        BigDecimal baseInstalment;
+        if (d.getInstalmentAmount() != null && d.getInstalmentAmount().signum() > 0) {
+            baseInstalment = d.getInstalmentAmount().setScale(2, RoundingMode.HALF_UP);
+        } else if (periodRate == 0.0) {
+            baseInstalment = grantedAmount.divide(BigDecimal.valueOf(n), 2, RoundingMode.HALF_UP);
+        } else {
+            double factor = Math.pow(1.0 + periodRate, n);
+            double raw = grantedAmount.doubleValue() * (periodRate * factor) / (factor - 1.0);
+            baseInstalment = BigDecimal.valueOf(raw).setScale(2, RoundingMode.HALF_UP);
+        }
+
+        LocalDate dueDate = d.getStartDate() != null
+                ? d.getStartDate()
+                : nextDueDate(d.getSubmittedDate() != null ? d.getSubmittedDate() : LocalDate.now(CASABLANCA), monthly, version);
+
+        List<BoScheduleLine> lines = new ArrayList<>(n);
+        BigDecimal balance = grantedAmount;
+        for (int i = 1; i <= n; i++) {
+            BigDecimal interest = periodRate == 0.0
+                    ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+                    : balance.multiply(BigDecimal.valueOf(periodRate), MathContext.DECIMAL64).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal principal;
+            BigDecimal lineAmt;
+            if (i == n) {
+                principal = balance;
+                lineAmt = principal.add(interest).setScale(2, RoundingMode.HALF_UP);
+            } else {
+                lineAmt = baseInstalment;
+                principal = lineAmt.subtract(interest).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+            }
+            BigDecimal remainingBeforeInstalment = balance.setScale(2, RoundingMode.HALF_UP);
+            balance = balance.subtract(principal).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+            lines.add(new BoScheduleLine(i, dueDate, lineAmt, principal, interest, "PRÉVISIONNELLE", remainingBeforeInstalment));
+            LocalDate next = monthly ? dueDate.plusMonths(1) : dueDate.plusMonths(2);
+            dueDate = next.withDayOfMonth(next.lengthOfMonth());
+        }
+        return lines;
     }
 
     private boolean hasTransitionPermission(MyAccessResponse access, String required) {

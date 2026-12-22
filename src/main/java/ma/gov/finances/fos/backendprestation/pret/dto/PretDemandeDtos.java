@@ -106,7 +106,8 @@ public final class PretDemandeDtos {
             BigDecimal amount,
             BigDecimal principal,
             BigDecimal charges,
-            String status
+            String status,
+            BigDecimal remainingBalance
     ) {}
 
     public record BoContract(
@@ -153,6 +154,7 @@ public final class PretDemandeDtos {
             List<BoAvailableTransition> availableTransitions,
             List<BoWorkflowStage> workflowStages,
             BoContract contract,
+            List<BoScheduleLine> previewSchedule,
             String notaryRibPhase,
             boolean canEditNotaryRib
     ) {}
