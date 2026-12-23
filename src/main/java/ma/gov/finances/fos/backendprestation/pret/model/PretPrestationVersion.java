@@ -49,8 +49,14 @@ public class PretPrestationVersion {
     @Column(name = "date_debut")
     private LocalDate startDate;
 
+    @Column(name = "heure_debut", length = 5)
+    private String startTime;
+
     @Column(name = "date_fin")
     private LocalDate endDate;
+
+    @Column(name = "heure_fin", length = 5)
+    private String endTime;
 
     @Column(name = "statut", length = 20, nullable = false)
     private String status = "BROUILLON";

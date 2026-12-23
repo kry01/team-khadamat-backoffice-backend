@@ -59,6 +59,8 @@ public class PretParametricConfigHelper {
                 null,
                 null,
                 null,
+                null,
+                null,
                 description,
                 null,
                 "0",
@@ -331,7 +333,9 @@ public class PretParametricConfigHelper {
                 c.campaignTitle() != null ? c.campaignTitle() : "",
                 c.campaignTitleAr(),
                 c.startDate(),
+                cleanTime(c.startTime()),
                 c.endDate(),
+                cleanTime(c.endTime()),
                 c.description(),
                 c.descriptionAr(),
                 c.annualRate() != null && !c.annualRate().isBlank() ? c.annualRate() : "0",
@@ -374,8 +378,22 @@ public class PretParametricConfigHelper {
         if (!preserveCampaignTitle) {
             pv.setCampaignTitleAr(clean(cfg.campaignTitleAr()));
         }
+        if (cfg.startDate() != null && cfg.endDate() != null) {
+            if (cfg.endDate().isBefore(cfg.startDate())) {
+                throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_DATE_RANGE",
+                        "La date de clôture doit être postérieure ou égale à la date d’ouverture.");
+            }
+            if (cfg.endDate().isEqual(cfg.startDate())
+                    && cfg.startTime() != null && cfg.endTime() != null
+                    && cfg.endTime().compareTo(cfg.startTime()) <= 0) {
+                throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_TIME_RANGE",
+                        "L’heure de clôture doit être postérieure à l’heure d’ouverture.");
+            }
+        }
         pv.setStartDate(cfg.startDate());
+        pv.setStartTime(cfg.startTime());
         pv.setEndDate(cfg.endDate());
+        pv.setEndTime(cfg.endTime());
         pv.setDescription(clean(cfg.description()));
         pv.setDescriptionAr(clean(cfg.descriptionAr()));
         String nature = defaultUpper(cfg.nature(), "PRET");
@@ -752,7 +770,9 @@ public class PretParametricConfigHelper {
                 pv.getCampaignTitle(),
                 pv.getCampaignTitleAr(),
                 pv.getStartDate(),
+                pv.getStartTime(),
                 pv.getEndDate(),
+                pv.getEndTime(),
                 pv.getDescription(),
                 pv.getDescriptionAr(),
                 pv.getAnnualRate() != null ? pv.getAnnualRate().stripTrailingZeros().toPlainString() : "0",
@@ -807,7 +827,9 @@ public class PretParametricConfigHelper {
                 v.getCampaignTitleAr(),
                 v.getStatus(),
                 v.getStartDate(),
+                v.getStartTime(),
                 v.getEndDate(),
+                v.getEndTime(),
                 v.getAnnualRate() != null ? v.getAnnualRate().stripTrailingZeros().toPlainString() : "0",
                 str(v.getBudget()),
                 frontSteps.findByVersionIdOrderByStepOrderAscIdAsc(vid).size(),
@@ -816,6 +838,16 @@ public class PretParametricConfigHelper {
                 rules.findByVersionIdOrderByDisplayOrderAscIdAsc(vid).size(),
                 defaultUpper(v.getNature(), "PRET")
         );
+    }
+
+    private String cleanTime(String raw) {
+        if (raw == null) return null;
+        String t = raw.trim();
+        if (t.isEmpty()) return null;
+        if (t.length() >= 5 && t.matches("^\\d{2}:\\d{2}(:\\d{2})?$")) {
+            return t.substring(0, 5);
+        }
+        return null;
     }
 
     private <T> List<T> readJsonList(String json, TypeReference<List<T>> typeRef) {
