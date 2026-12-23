@@ -48,6 +48,7 @@ public class PretDemandeBackofficeService {
     private String uploadDir;
 
     private final PretDemandeRepository demandeRepo;
+    private final PretDemandeAdherentSnapshotRepository adherentSnapshotRepo;
     private final PretPrestationVersionRepository versionRepo;
     private final PretPrestationRepository prestationRepo;
     private final PretWorkflowEtapeRepository workflowRepo;
@@ -69,6 +70,7 @@ public class PretDemandeBackofficeService {
 
     public PretDemandeBackofficeService(
             PretDemandeRepository demandeRepo,
+            PretDemandeAdherentSnapshotRepository adherentSnapshotRepo,
             PretPrestationVersionRepository versionRepo,
             PretPrestationRepository prestationRepo,
             PretWorkflowEtapeRepository workflowRepo,
@@ -89,6 +91,7 @@ public class PretDemandeBackofficeService {
             ObjectMapper mapper
     ) {
         this.demandeRepo = demandeRepo;
+        this.adherentSnapshotRepo = adherentSnapshotRepo;
         this.versionRepo = versionRepo;
         this.prestationRepo = prestationRepo;
         this.workflowRepo = workflowRepo;
@@ -627,8 +630,12 @@ public class PretDemandeBackofficeService {
                 ? List.of()
                 : buildPreviewSchedule(d, ver);
 
+        PretDemandeAdherentSnapshot adhSnap = adherentSnapshotRepo.findByRequestId(d.getId()).orElse(null);
+
         String population = "ACTIVE";
-        if (adh != null) {
+        if (adhSnap != null && !isBlank(adhSnap.getPopulation())) {
+            population = adhSnap.getPopulation().trim().toUpperCase(Locale.ROOT);
+        } else if (adh != null) {
             boolean retiredByPos = adh.getPosition() != null && adh.getPosition().getType() != null
                     && adh.getPosition().getType().toUpperCase(Locale.ROOT).contains("RET");
             boolean retiredByCat = adh.getCategorie_position() != null
@@ -721,13 +728,13 @@ public class PretDemandeBackofficeService {
 
         return new BoDemandeDetail(
                 summary,
-                adh != null ? adh.getEmail() : null,
-                adh != null ? adh.getGsm() : null,
-                adh != null ? adh.getCin() : null,
-                adh != null ? adh.getDirection() : null,
+                adhSnap != null && !isBlank(adhSnap.getEmail()) ? adhSnap.getEmail() : (adh != null ? adh.getEmail() : null),
+                adhSnap != null && !isBlank(adhSnap.getGsm()) ? adhSnap.getGsm() : (adh != null ? adh.getGsm() : null),
+                adhSnap != null && !isBlank(adhSnap.getCin()) ? adhSnap.getCin() : (adh != null ? adh.getCin() : null),
+                adhSnap != null && !isBlank(adhSnap.getDirection()) ? adhSnap.getDirection() : (adh != null ? adh.getDirection() : null),
                 population,
-                d.getRibSnapshot(),
-                d.getGradeSnapshot(),
+                adhSnap != null && !isBlank(adhSnap.getRib()) ? adhSnap.getRib() : d.getRibSnapshot(),
+                adhSnap != null && adhSnap.getGradeNum() != null ? adhSnap.getGradeNum() : d.getGradeSnapshot(),
                 d.getRepaymentMode(),
                 d.getPurpose(),
                 d.getNotarySurname(),
@@ -848,6 +855,9 @@ public class PretDemandeBackofficeService {
         Map<Long, PretContrat> contratsByDemande = contratRepo.findAll().stream()
                 .filter(c -> c.getRequestId() != null)
                 .collect(Collectors.toMap(PretContrat::getRequestId, c -> c, (a, b) -> b));
+        Map<Long, PretDemandeAdherentSnapshot> snapshotsByDemande = adherentSnapshotRepo.findAll().stream()
+                .filter(s -> s.getRequestId() != null)
+                .collect(Collectors.toMap(PretDemandeAdherentSnapshot::getRequestId, s -> s, (a, b) -> b));
 
         List<Map<String, Object>> rows = new ArrayList<>();
         for (PretDemande d : all) {
@@ -868,7 +878,10 @@ public class PretDemandeBackofficeService {
                 if (!matches) continue;
             }
 
-            Map<String, Object> snap = readObjectMap(d.getMemberSnapshotJson());
+            PretDemandeAdherentSnapshot tableSnap = snapshotsByDemande.get(d.getId());
+            Map<String, Object> snap = tableSnap != null
+                    ? snapshotToMap(tableSnap)
+                    : readObjectMap(d.getMemberSnapshotJson());
             PretContrat contrat = contratsByDemande.get(d.getId());
             Map<String, String> customParams = readStringMap(d.getCustomParametersJson());
             List<PretDemandeDocument> docs = demandeDocRepo.findByRequestIdOrderByIdAsc(d.getId());
@@ -957,6 +970,34 @@ public class PretDemandeBackofficeService {
             rows.add(row);
         }
         return rows;
+    }
+
+    private static Map<String, Object> snapshotToMap(PretDemandeAdherentSnapshot s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("matricule", s.getMatricule());
+        m.put("nom", s.getNom());
+        m.put("prenom", s.getPrenom());
+        m.put("nomComplet", s.getNomComplet());
+        m.put("cin", s.getCin());
+        m.put("population", s.getPopulation());
+        m.put("statutAdministratif", s.getStatutAdministratif());
+        m.put("echelle", s.getGradeNum() != null ? s.getGradeNum() : s.getEchelle());
+        m.put("echelon", s.getEchelon());
+        m.put("rib", s.getRib());
+        m.put("email", s.getEmail());
+        m.put("gsm", s.getGsm());
+        m.put("adresse", s.getAdresse());
+        m.put("direction", s.getDirection());
+        m.put("service", s.getService());
+        m.put("fonction", s.getFonction());
+        m.put("situationFamille", s.getSituationFamille());
+        m.put("genre", s.getGenre());
+        m.put("dateNaissance", s.getDateNaissance() != null ? s.getDateNaissance().toString() : null);
+        m.put("dateRecrutement", s.getDateRecrutement() != null ? s.getDateRecrutement().toString() : null);
+        m.put("dateRetraite", s.getDateRetraite() != null ? s.getDateRetraite().toString() : null);
+        m.put("dateAdhesion", s.getDateAdhesion() != null ? s.getDateAdhesion().toString() : null);
+        m.put("quotiteCessible", s.getQuotiteCessible());
+        return m;
     }
 
     private Map<String, Object> readObjectMap(String json) {
