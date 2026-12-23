@@ -54,5 +54,8 @@ public interface GestionnaireService {
     Gestionnaire updateGestionnaire(Long id, Gestionnaire updatedGestionnaire);
 
     @Transactional
+    Gestionnaire updateMonProfil(String username, String nom, String prenom, String email);
+
+    @Transactional
     void deleteGestionnaire(Long id);
 }

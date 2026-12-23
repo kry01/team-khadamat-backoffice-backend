@@ -79,7 +79,36 @@ public class GestionnaireController {
         }
     }
 
+    // Profil de l'utilisateur connecté
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/me")
+    public ResponseEntity<GestionnaireDTO> getMe(Authentication auth) {
+        return gestionnaireService.getGestionnaireByUsername(auth.getName())
+                .map(g -> ResponseEntity.ok(convertToDTO(g)))
+                .orElse(ResponseEntity.notFound().build());
+    }
+
+    // Mettre à jour ses propres informations (nom, prénom, email)
+    @PreAuthorize("isAuthenticated()")
+    @PutMapping("/me")
+    public ResponseEntity<?> updateMe(Authentication auth, @RequestBody GestionnaireDTO dto) {
+        try {
+            Gestionnaire result = gestionnaireService.updateMonProfil(
+                    auth.getName(),
+                    dto.getNom(),
+                    dto.getPrenom(),
+                    dto.getEmail()
+            );
+            return ResponseEntity.ok(convertToDTO(result));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        } catch (RuntimeException e) {
+            return ResponseEntity.notFound().build();
+        }
+    }
+
     // Changer le mot de passe
+    @PreAuthorize("isAuthenticated()")
     @PostMapping("/me/change-password")
     public ResponseEntity<?> changePassword(Authentication auth, @Valid @RequestBody ChangePasswordRequest r) {
         boolean ok = gestionnaireService.changerMotDePasse(auth.getName(), r.getAncienPassword(), r.getNouveauPassword());

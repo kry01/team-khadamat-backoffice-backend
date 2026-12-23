@@ -229,6 +229,27 @@ public class GestionnaireServiceImpl implements GestionnaireService {
         return gestionnaireRepository.save(existing);
     }
 
+    @Override
+    @Transactional
+    public Gestionnaire updateMonProfil(String username, String nom, String prenom, String email) {
+        Gestionnaire existing = gestionnaireRepository.findByUsername(username)
+                .orElseThrow(() -> new RuntimeException("Gestionnaire non trouvé"));
+
+        if (nom == null || nom.isBlank()) {
+            throw new IllegalArgumentException("Le nom est obligatoire");
+        }
+        if (prenom == null || prenom.isBlank()) {
+            throw new IllegalArgumentException("Le prénom est obligatoire");
+        }
+
+        existing.setNom(nom.trim());
+        existing.setPrenom(prenom.trim());
+        existing.setEmail(email != null && !email.isBlank() ? email.trim() : null);
+        existing.setDateModification(LocalDateTime.now());
+
+        return gestionnaireRepository.save(existing);
+    }
+
     @Transactional
     @Override
     public void deleteGestionnaire(Long id) {
