@@ -21,7 +21,8 @@ public class PretReferentielService {
             PretReferentielInitializer.LIST_CHARGE_TYPE,
             PretReferentielInitializer.LIST_FRONT_STEP_TYPE,
             PretReferentielInitializer.LIST_WORKFLOW_ROLE,
-            PretReferentielInitializer.LIST_REJECTION_REASON
+            PretReferentielInitializer.LIST_REJECTION_REASON,
+            PretReferentielInitializer.LIST_STRUCTURE_METIER
     );
 
     private final PretReferentielRepository repository;
@@ -38,6 +39,7 @@ public class PretReferentielService {
         List<PretReferentiel> frontStepTypes = repository.findByListCodeOrderByDisplayOrderAscIdAsc(PretReferentielInitializer.LIST_FRONT_STEP_TYPE);
         List<PretReferentiel> workflowRoles = repository.findByListCodeOrderByDisplayOrderAscIdAsc(PretReferentielInitializer.LIST_WORKFLOW_ROLE);
         List<PretReferentiel> rejectionReasons = repository.findByListCodeOrderByDisplayOrderAscIdAsc(PretReferentielInitializer.LIST_REJECTION_REASON);
+        List<PretReferentiel> structuresMetier = repository.findByListCodeOrderByDisplayOrderAscIdAsc(PretReferentielInitializer.LIST_STRUCTURE_METIER);
 
         Map<String, List<ReferentielItemResponse>> valuesByParent = new LinkedHashMap<>();
         for (PretReferentiel v : allRuleValues) {
@@ -63,8 +65,26 @@ public class PretReferentielService {
                 chargeTypes.stream().map(this::toItem).toList(),
                 frontStepTypes.stream().map(this::toItem).toList(),
                 workflowRoles.stream().map(this::toItem).toList(),
-                rejectionReasons.stream().map(this::toItem).toList()
+                rejectionReasons.stream().map(this::toItem).toList(),
+                structuresMetier.stream().map(this::toItem).toList()
         );
+    }
+
+    public List<ReferentielItemResponse> listStructuresMetier() {
+        return repository.findByListCodeOrderByDisplayOrderAscIdAsc(PretReferentielInitializer.LIST_STRUCTURE_METIER)
+                .stream()
+                .map(this::toItem)
+                .toList();
+    }
+
+    public Map<String, String> getStructureLabelMap() {
+        Map<String, String> map = new LinkedHashMap<>();
+        for (PretReferentiel item : repository.findByListCodeOrderByDisplayOrderAscIdAsc(PretReferentielInitializer.LIST_STRUCTURE_METIER)) {
+            if (item.getCode() != null) {
+                map.put(item.getCode().trim().toUpperCase(Locale.ROOT), item.getLabel());
+            }
+        }
+        return map;
     }
 
     @Transactional
@@ -163,6 +183,7 @@ public class PretReferentielService {
             case PretReferentielInitializer.LIST_FRONT_STEP_TYPE -> "ETAPE_PERSO_";
             case PretReferentielInitializer.LIST_WORKFLOW_ROLE -> "ROLE_WF_";
             case PretReferentielInitializer.LIST_REJECTION_REASON -> "MOTIF_";
+            case PretReferentielInitializer.LIST_STRUCTURE_METIER -> "STRUCT_";
             default -> "REF_";
         };
         List<PretReferentiel> existing = repository.findByListCodeOrderByDisplayOrderAscIdAsc(listCode);

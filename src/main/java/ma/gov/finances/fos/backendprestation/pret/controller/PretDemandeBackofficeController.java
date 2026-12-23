@@ -32,14 +32,23 @@ public class PretDemandeBackofficeController {
     }
 
     @PreAuthorize("isAuthenticated()")
+    @GetMapping("/filters")
+    public ResponseEntity<BoDemandeFilterMetadata> filters(Authentication auth) {
+        roleService.requirePermission(auth, "requests:read");
+        return ResponseEntity.ok(service.getFilterMetadata(auth));
+    }
+
+    @PreAuthorize("isAuthenticated()")
     @GetMapping
     public ResponseEntity<List<BoDemandeListItem>> list(
             Authentication auth,
             @RequestParam(required = false) String q,
-            @RequestParam(required = false) String status
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long prestationId,
+            @RequestParam(required = false) Integer year
     ) {
         roleService.requirePermission(auth, "requests:read");
-        return ResponseEntity.ok(service.listDemandes(q, status));
+        return ResponseEntity.ok(service.listDemandes(q, status, prestationId, year, auth));
     }
 
     @PreAuthorize("isAuthenticated()")
@@ -47,10 +56,32 @@ public class PretDemandeBackofficeController {
     public ResponseEntity<List<Map<String, Object>>> export(
             Authentication auth,
             @RequestParam(required = false) String q,
-            @RequestParam(required = false) String status
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long prestationId,
+            @RequestParam(required = false) Integer year
     ) {
         roleService.requirePermission(auth, "requests:read");
-        return ResponseEntity.ok(service.exportDemandes(q, status));
+        return ResponseEntity.ok(service.exportDemandes(q, status, prestationId, year, auth));
+    }
+
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/batch-send-daf")
+    public ResponseEntity<BatchSendToDafResponse> batchSendToDaf(
+            Authentication auth,
+            @RequestBody BatchSendToDafRequest body
+    ) {
+        roleService.requirePermission(auth, "requests:read");
+        return ResponseEntity.ok(service.batchSendToDaf(body, auth));
+    }
+
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/batch-transition")
+    public ResponseEntity<BatchTransitionResponse> batchTransition(
+            Authentication auth,
+            @Valid @RequestBody BatchTransitionRequest body
+    ) {
+        roleService.requirePermission(auth, "requests:read");
+        return ResponseEntity.ok(service.batchTransition(body, auth));
     }
 
     @PreAuthorize("isAuthenticated()")
@@ -92,7 +123,7 @@ public class PretDemandeBackofficeController {
             @PathVariable Long fileId
     ) {
         roleService.requirePermission(auth, "requests:read");
-        BoFileDownload dl = service.downloadFile(fileId);
+        BoFileDownload dl = service.downloadFile(fileId, auth);
         MediaType mediaType;
         try {
             mediaType = MediaType.parseMediaType(dl.contentType());

@@ -17,6 +17,7 @@ public class PretReferentielInitializer implements ApplicationRunner {
     public static final String LIST_FRONT_STEP_TYPE = "FRONT_STEP_TYPE";
     public static final String LIST_WORKFLOW_ROLE = "WORKFLOW_ROLE";
     public static final String LIST_REJECTION_REASON = "REJECTION_REASON";
+    public static final String LIST_STRUCTURE_METIER = "STRUCTURE_METIER";
 
     private final PretReferentielRepository repository;
 
@@ -46,6 +47,16 @@ public class PretReferentielInitializer implements ApplicationRunner {
         if (!repository.existsByListCode(LIST_REJECTION_REASON)) {
             seedRejectionReasons();
         }
+        if (!repository.existsByListCode(LIST_STRUCTURE_METIER)) {
+            seedStructuresMetier();
+        }
+    }
+
+    private void seedStructuresMetier() {
+        saveItem(LIST_STRUCTURE_METIER, null, "DPS_PRETS", "Division des Prêts Sociaux", "قسم القروض الاجتماعية", 1);
+        saveItem(LIST_STRUCTURE_METIER, null, "DPS_LOGEMENT", "Division Logement & Prêts Affectés", "قسم السكن والقروض المخصصة", 2);
+        saveItem(LIST_STRUCTURE_METIER, null, "DPS_AIDES", "Division Aides & Dons Sociaux", "قسم المساعدات والمنح الاجتماعية", 3);
+        saveItem(LIST_STRUCTURE_METIER, null, "DPS_ACTION_SOCIALE", "Division Action Sociale", "قسم العمل الاجتماعي", 4);
     }
 
     private void seedRuleTypesAndValues() {

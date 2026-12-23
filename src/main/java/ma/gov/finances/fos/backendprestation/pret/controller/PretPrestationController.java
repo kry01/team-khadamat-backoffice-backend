@@ -29,14 +29,14 @@ public class PretPrestationController {
     @GetMapping
     public ResponseEntity<List<PrestationResponse>> listAll(Authentication auth) {
         roleService.requirePermission(auth, "configuration:read");
-        return ResponseEntity.ok(service.listAll());
+        return ResponseEntity.ok(service.listAll(auth));
     }
 
     @PreAuthorize("isAuthenticated()")
     @GetMapping("/{id}")
     public ResponseEntity<PrestationResponse> getById(Authentication auth, @PathVariable Long id) {
         roleService.requirePermission(auth, "configuration:read");
-        return ResponseEntity.ok(service.getById(id));
+        return ResponseEntity.ok(service.getById(id, auth));
     }
 
     @PreAuthorize("isAuthenticated()")
@@ -46,7 +46,7 @@ public class PretPrestationController {
             @Valid @RequestBody SavePrestationRequest request
     ) {
         roleService.requirePermission(auth, "configuration:write");
-        return ResponseEntity.status(HttpStatus.CREATED).body(service.create(request));
+        return ResponseEntity.status(HttpStatus.CREATED).body(service.create(request, auth));
     }
 
     @PreAuthorize("isAuthenticated()")
@@ -57,21 +57,21 @@ public class PretPrestationController {
             @Valid @RequestBody SavePrestationRequest request
     ) {
         roleService.requirePermission(auth, "configuration:write");
-        return ResponseEntity.ok(service.update(id, request));
+        return ResponseEntity.ok(service.update(id, request, auth));
     }
 
     @PreAuthorize("isAuthenticated()")
     @PutMapping("/{id}/toggle-active")
     public ResponseEntity<PrestationResponse> toggleActive(Authentication auth, @PathVariable Long id) {
         roleService.requirePermission(auth, "configuration:write");
-        return ResponseEntity.ok(service.toggleActive(id));
+        return ResponseEntity.ok(service.toggleActive(id, auth));
     }
 
     @PreAuthorize("isAuthenticated()")
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(Authentication auth, @PathVariable Long id) {
         roleService.requirePermission(auth, "configuration:write");
-        service.delete(id);
+        service.delete(id, auth);
         return ResponseEntity.noContent().build();
     }
 
@@ -85,7 +85,7 @@ public class PretPrestationController {
             @Valid @RequestBody CreateVersionRequest request
     ) {
         roleService.requirePermission(auth, "configuration:write");
-        return ResponseEntity.status(HttpStatus.CREATED).body(service.createDraftVersion(id, request));
+        return ResponseEntity.status(HttpStatus.CREATED).body(service.createDraftVersion(id, request, auth));
     }
 
     @PreAuthorize("isAuthenticated()")
@@ -95,7 +95,7 @@ public class PretPrestationController {
             @PathVariable Long versionId
     ) {
         roleService.requirePermission(auth, "configuration:read");
-        return ResponseEntity.ok(service.getVersionDetail(versionId));
+        return ResponseEntity.ok(service.getVersionDetail(versionId, auth));
     }
 
     @PreAuthorize("isAuthenticated()")
@@ -106,7 +106,7 @@ public class PretPrestationController {
             @Valid @RequestBody SaveVersionFullRequest request
     ) {
         roleService.requirePermission(auth, "configuration:write");
-        return ResponseEntity.ok(service.saveVersionFullConfig(versionId, request));
+        return ResponseEntity.ok(service.saveVersionFullConfig(versionId, request, auth));
     }
 
     @PreAuthorize("isAuthenticated()")
@@ -118,6 +118,6 @@ public class PretPrestationController {
     ) {
         roleService.requirePermission(auth, "configuration:write");
         String status = body != null ? body.get("status") : null;
-        return ResponseEntity.ok(service.changeVersionStatus(versionId, status));
+        return ResponseEntity.ok(service.changeVersionStatus(versionId, status, auth));
     }
 }

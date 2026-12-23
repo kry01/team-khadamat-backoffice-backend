@@ -30,6 +30,12 @@ public class PretReferentielController {
     }
 
     @PreAuthorize("isAuthenticated()")
+    @GetMapping("/structures")
+    public ResponseEntity<java.util.List<ReferentielItemResponse>> listStructures() {
+        return ResponseEntity.ok(service.listStructuresMetier());
+    }
+
+    @PreAuthorize("isAuthenticated()")
     @PostMapping
     public ResponseEntity<ReferentielItemResponse> create(
             Authentication auth,

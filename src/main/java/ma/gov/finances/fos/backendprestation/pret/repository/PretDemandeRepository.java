@@ -10,5 +10,7 @@ import java.util.List;
 @Repository
 public interface PretDemandeRepository extends JpaRepository<PretDemande, Long> {
     List<PretDemande> findAllByOrderByIdDesc();
+    List<PretDemande> findByMatriculeOrderByIdDesc(Integer matricule);
+    List<PretDemande> findByMatriculeIsNull();
     long countByVersionIdIn(Collection<Long> versionIds);
 }

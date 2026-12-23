@@ -14,6 +14,8 @@ import ma.gov.finances.fos.backendprestation.pret.repository.*;
 import ma.gov.finances.fos.backendprestation.repository.AdherentRepository;
 import ma.gov.finances.fos.backendprestation.repository.SituationAdherentRepository;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
 import org.springframework.http.HttpStatus;
@@ -66,6 +68,7 @@ public class PretDemandeBackofficeService {
     private final AdherentRepository adherentRepo;
     private final SituationAdherentRepository situationRepo;
     private final PretRoleService roleService;
+    private final PretReferentielService referentielService;
     private final ObjectMapper mapper;
 
     public PretDemandeBackofficeService(
@@ -88,6 +91,7 @@ public class PretDemandeBackofficeService {
             AdherentRepository adherentRepo,
             SituationAdherentRepository situationRepo,
             PretRoleService roleService,
+            PretReferentielService referentielService,
             ObjectMapper mapper
     ) {
         this.demandeRepo = demandeRepo;
@@ -109,11 +113,119 @@ public class PretDemandeBackofficeService {
         this.adherentRepo = adherentRepo;
         this.situationRepo = situationRepo;
         this.roleService = roleService;
+        this.referentielService = referentielService;
         this.mapper = mapper;
     }
 
+    @EventListener(ApplicationReadyEvent.class)
+    @Transactional
+    public void backfillDemandeMatricules() {
+        List<PretDemande> missing = demandeRepo.findByMatriculeIsNull();
+        if (missing.isEmpty()) return;
+        Map<Long, Adherent> adherents = adherentRepo.findAll().stream()
+                .collect(Collectors.toMap(Adherent::getId, a -> a));
+        List<PretDemande> updated = new ArrayList<>();
+        for (PretDemande d : missing) {
+            Adherent adh = adherents.get(d.getMemberId());
+            if (adh != null && adh.getMatricule() != null) {
+                d.setMatricule(adh.getMatricule());
+                updated.add(d);
+            }
+        }
+        if (!updated.isEmpty()) {
+            demandeRepo.saveAll(updated);
+        }
+    }
+
     @Transactional(readOnly = true)
-    public List<BoDemandeListItem> listDemandes(String search, String status) {
+    public BoDemandeFilterMetadata getFilterMetadata(Authentication auth) {
+        MyAccessResponse access = auth != null ? roleService.getAccessForUsername(auth.getName()) : null;
+        Map<String, String> structureLabels = referentielService.getStructureLabelMap();
+
+        List<PretPrestation> accessiblePrestations = prestationRepo.findAll().stream()
+                .filter(p -> access == null || roleService.canAccessStructure(access, p.getStructureCode()))
+                .sorted(Comparator.comparing(
+                                (PretPrestation p) -> p.getDisplayOrder() != null ? p.getDisplayOrder() : Integer.MAX_VALUE)
+                        .thenComparing(PretPrestation::getId))
+                .toList();
+
+        Map<Long, PretPrestationVersion> versions = versionRepo.findAll().stream()
+                .collect(Collectors.toMap(PretPrestationVersion::getId, v -> v));
+
+        Map<Long, Long> countByPrestation = new HashMap<>();
+        Map<Long, Set<Integer>> yearsByPrestation = new HashMap<>();
+        Set<Integer> allYears = new TreeSet<>(Comparator.reverseOrder());
+        allYears.add(LocalDate.now(CASABLANCA).getYear());
+
+        for (PretPrestationVersion ver : versions.values()) {
+            if (ver.getPrestationId() == null) continue;
+            if (ver.getStartDate() != null) {
+                yearsByPrestation.computeIfAbsent(ver.getPrestationId(), k -> new TreeSet<>(Comparator.reverseOrder()))
+                        .add(ver.getStartDate().getYear());
+                allYears.add(ver.getStartDate().getYear());
+            }
+            if (ver.getVersionNumber() != null && ver.getVersionNumber().length() >= 4) {
+                String prefix = ver.getVersionNumber().trim().substring(0, 4);
+                if (prefix.matches("\\d{4}")) {
+                    int y = Integer.parseInt(prefix);
+                    if (y >= 2000 && y <= 2100) {
+                        yearsByPrestation.computeIfAbsent(ver.getPrestationId(), k -> new TreeSet<>(Comparator.reverseOrder()))
+                                .add(y);
+                        allYears.add(y);
+                    }
+                }
+            }
+        }
+
+        for (PretDemande d : demandeRepo.findAll()) {
+            PretPrestationVersion ver = versions.get(d.getVersionId());
+            if (ver == null || ver.getPrestationId() == null) continue;
+            Long pid = ver.getPrestationId();
+            countByPrestation.merge(pid, 1L, Long::sum);
+            Integer y = resolveDemandeYear(d, ver);
+            if (y != null) {
+                yearsByPrestation.computeIfAbsent(pid, k -> new TreeSet<>(Comparator.reverseOrder())).add(y);
+                allYears.add(y);
+            }
+        }
+
+        List<BoPrestationFilterOption> options = accessiblePrestations.stream()
+                .map(p -> {
+                    String sCode = !isBlank(p.getStructureCode()) ? p.getStructureCode().trim().toUpperCase(Locale.ROOT) : null;
+                    String sLabel = sCode != null ? structureLabels.getOrDefault(sCode, sCode) : null;
+                    List<Integer> pYears = new ArrayList<>(yearsByPrestation.getOrDefault(p.getId(), Set.of()));
+                    return new BoPrestationFilterOption(
+                            p.getId(),
+                            p.getCode(),
+                            p.getLabel(),
+                            sCode,
+                            sLabel,
+                            p.isActive(),
+                            countByPrestation.getOrDefault(p.getId(), 0L),
+                            pYears
+                    );
+                })
+                .toList();
+
+        return new BoDemandeFilterMetadata(options, new ArrayList<>(allYears));
+    }
+
+    private Integer resolveDemandeYear(PretDemande d, PretPrestationVersion ver) {
+        if (d.getSubmittedDate() != null) return d.getSubmittedDate().getYear();
+        if (d.getCreatedDate() != null) return d.getCreatedDate().getYear();
+        if (ver != null && ver.getStartDate() != null) return ver.getStartDate().getYear();
+        return null;
+    }
+
+    @Transactional(readOnly = true)
+    public List<BoDemandeListItem> listDemandes(
+            String search,
+            String status,
+            Long prestationId,
+            Integer year,
+            Authentication auth
+    ) {
+        MyAccessResponse access = auth != null ? roleService.getAccessForUsername(auth.getName()) : null;
         List<PretDemande> all = demandeRepo.findAllByOrderByIdDesc();
         String q = search != null ? search.trim().toLowerCase(Locale.ROOT) : "";
         String stFilter = status != null && !"all".equalsIgnoreCase(status) ? status.trim().toUpperCase(Locale.ROOT) : "";
@@ -124,6 +236,7 @@ public class PretDemandeBackofficeService {
                 .collect(Collectors.toMap(PretPrestation::getId, p -> p));
         Map<Long, Adherent> adherents = adherentRepo.findAll().stream()
                 .collect(Collectors.toMap(Adherent::getId, a -> a));
+        Map<String, String> structureLabels = referentielService.getStructureLabelMap();
 
         List<BoDemandeListItem> items = new ArrayList<>();
         for (PretDemande d : all) {
@@ -132,15 +245,28 @@ public class PretDemandeBackofficeService {
             }
             PretPrestationVersion ver = versions.get(d.getVersionId());
             PretPrestation pres = ver != null ? prestations.get(ver.getPrestationId()) : null;
+            if (access != null && !roleService.canAccessStructure(access, pres != null ? pres.getStructureCode() : null)) {
+                continue;
+            }
+            if (prestationId != null && (pres == null || !prestationId.equals(pres.getId()))) {
+                continue;
+            }
+            if (year != null) {
+                Integer dYear = resolveDemandeYear(d, ver);
+                if (dYear == null || !year.equals(dYear)) {
+                    continue;
+                }
+            }
             Adherent adh = adherents.get(d.getMemberId());
-            BoDemandeListItem item = toListItem(d, ver, pres, adh);
+            BoDemandeListItem item = toListItem(d, ver, pres, adh, structureLabels, access);
 
             if (!q.isEmpty()) {
                 boolean matches = contains(item.dossierNumber(), q)
                         || contains(item.memberName(), q)
                         || contains(item.memberMatricule() != null ? String.valueOf(item.memberMatricule()) : null, q)
                         || contains(item.prestationLabel(), q)
-                        || contains(item.prestationCode(), q);
+                        || contains(item.prestationCode(), q)
+                        || contains(item.structureLabel(), q);
                 if (!matches) continue;
             }
             items.add(item);
@@ -154,6 +280,7 @@ public class PretDemandeBackofficeService {
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "DEMANDE_NOT_FOUND",
                         "Demande introuvable."));
         MyAccessResponse access = roleService.getAccessForUsername(auth.getName());
+        assertCanAccessDemande(d, access);
         return buildDetail(d, access);
     }
 
@@ -163,6 +290,7 @@ public class PretDemandeBackofficeService {
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "DEMANDE_NOT_FOUND",
                         "Demande introuvable."));
         MyAccessResponse access = roleService.getAccessForUsername(auth.getName());
+        assertCanAccessDemande(d, access);
         if (!canManageNotaryRib(access)) {
             throw new PretApiException(HttpStatus.FORBIDDEN, "FORBIDDEN_NOTARY_EDIT",
                     "Seul le gestionnaire métier (ou administrateur) est autorisé à saisir le RIB du notaire.");
@@ -224,6 +352,7 @@ public class PretDemandeBackofficeService {
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "DEMANDE_NOT_FOUND",
                         "Demande introuvable."));
         MyAccessResponse access = roleService.getAccessForUsername(auth.getName());
+        assertCanAccessDemande(d, access);
 
         List<PretWorkflowEtape> wfSteps = workflowRepo.findByVersionIdOrderByStepOrderAscIdAsc(d.getVersionId());
         PretWorkflowEtape currentStep = wfSteps.stream()
@@ -239,7 +368,20 @@ public class PretDemandeBackofficeService {
                 .orElseThrow(() -> new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_TRANSITION",
                         "Action « " + req.actionCode() + " » non autorisée depuis le statut " + d.getStatus() + "."));
 
-        if (!hasTransitionPermission(access, chosen.requiredPermission())) {
+        String preTargetCode = chosen.targetStateCode() != null
+                ? chosen.targetStateCode().trim().toUpperCase(Locale.ROOT)
+                : "";
+        PretWorkflowEtape preTargetStep = wfSteps.stream()
+                .filter(w -> w.getCode().equalsIgnoreCase(preTargetCode))
+                .findFirst()
+                .orElse(null);
+
+        if (isDafTransmissionTransition(chosen, preTargetStep) && !roleService.canSendToDaf(access)) {
+            throw new PretApiException(HttpStatus.FORBIDDEN, "FORBIDDEN_LEVEL",
+                    "Action réservée au Gestionnaire métier de Niveau 2 : vous n’êtes pas autorisé à transmettre les dossiers à la DAF.");
+        }
+
+        if (!hasTransitionPermission(access, chosen, preTargetStep)) {
             throw new PretApiException(HttpStatus.FORBIDDEN, "FORBIDDEN_TRANSITION",
                     "Vous ne disposez pas de la permission requise (" + chosen.requiredPermission() + ") pour cette action.");
         }
@@ -349,10 +491,24 @@ public class PretDemandeBackofficeService {
     public record BoFileDownload(Resource resource, String originalName, String contentType) {}
 
     @Transactional(readOnly = true)
-    public BoFileDownload downloadFile(Long fileId) {
+    public BoFileDownload downloadFile(Long fileId, Authentication auth) {
         PretFichierStocke file = fileRepo.findById(fileId)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "FILE_NOT_FOUND",
                         "Fichier introuvable."));
+        if (auth != null) {
+            MyAccessResponse access = roleService.getAccessForUsername(auth.getName());
+            if (!roleService.isGlobalStructureScope(access)) {
+                docVersionRepo.findAll().stream()
+                        .filter(dv -> fileId.equals(dv.getFileId()))
+                        .map(PretDocumentVersion::getRequestDocumentId)
+                        .filter(Objects::nonNull)
+                        .findFirst()
+                        .flatMap(demandeDocRepo::findById)
+                        .map(PretDemandeDocument::getRequestId)
+                        .flatMap(demandeRepo::findById)
+                        .ifPresent(d -> assertCanAccessDemande(d, access));
+            }
+        }
         Path path = Paths.get(uploadDir, "pret", file.getStorageKey()).toAbsolutePath().normalize();
         try {
             Resource resource = new UrlResource(path.toUri());
@@ -468,17 +624,118 @@ public class PretDemandeBackofficeService {
         return base.withDayOfMonth(base.lengthOfMonth());
     }
 
+    @Transactional
+    public BatchSendToDafResponse batchSendToDaf(BatchSendToDafRequest req, Authentication auth) {
+        MyAccessResponse access = roleService.getAccessForUsername(auth.getName());
+        if (!roleService.canSendToDaf(access)) {
+            throw new PretApiException(HttpStatus.FORBIDDEN, "FORBIDDEN_LEVEL",
+                    "Seul un Gestionnaire métier de Niveau 2 (ou un Administrateur) peut transmettre des dossiers à la DAF.");
+        }
+        if (req == null || req.demandeIds() == null || req.demandeIds().isEmpty()) {
+            throw new PretApiException(HttpStatus.BAD_REQUEST, "EMPTY_SELECTION",
+                    "Veuillez sélectionner au moins un dossier à transmettre à la DAF.");
+        }
+
+        int succeeded = 0;
+        List<String> errors = new ArrayList<>();
+        String batchComment = !isBlank(req.comment()) ? req.comment().trim() : "Transmission groupée à la DAF (Niveau 2)";
+
+        for (Long demandeId : req.demandeIds()) {
+            if (demandeId == null) continue;
+            PretDemande d = demandeRepo.findById(demandeId).orElse(null);
+            if (d == null) {
+                errors.add("Dossier #" + demandeId + " introuvable.");
+                continue;
+            }
+            String ref = d.getDossierNumber() != null ? d.getDossierNumber() : ("#" + d.getId());
+            try {
+                assertCanAccessDemande(d, access);
+                List<PretWorkflowEtape> wfSteps = workflowRepo.findByVersionIdOrderByStepOrderAscIdAsc(d.getVersionId());
+                Map<String, PretWorkflowEtape> wfByCode = wfSteps.stream()
+                        .collect(Collectors.toMap(w -> w.getCode().toUpperCase(Locale.ROOT), w -> w, (a, b) -> a));
+                PretWorkflowEtape currentStep = wfByCode.get(d.getStatus() != null ? d.getStatus().toUpperCase(Locale.ROOT) : "");
+                if (currentStep == null) {
+                    errors.add(ref + " : étape de workflow introuvable.");
+                    continue;
+                }
+                TransitionItem dafTrans = readTransitions(currentStep.getTransitionsJson()).stream()
+                        .filter(t -> isDafTransmissionTransition(t, wfByCode.get(
+                                t.targetStateCode() != null ? t.targetStateCode().trim().toUpperCase(Locale.ROOT) : "")))
+                        .findFirst()
+                        .orElse(null);
+                if (dafTrans == null) {
+                    errors.add(ref + " : aucune transition vers la DAF n'est disponible depuis le statut actuel (« " + d.getStatus() + " »).");
+                    continue;
+                }
+                executeTransition(d.getId(), new ExecuteTransitionRequest(dafTrans.actionCode(), null, batchComment), auth);
+                succeeded++;
+            } catch (PretApiException ex) {
+                errors.add(ref + " : " + ex.getMessage());
+            } catch (Exception ex) {
+                errors.add(ref + " : erreur lors de la transmission.");
+            }
+        }
+        return new BatchSendToDafResponse(succeeded, errors);
+    }
+
+    @Transactional
+    public BatchTransitionResponse batchTransition(BatchTransitionRequest req, Authentication auth) {
+        if (req == null || req.demandeIds() == null || req.demandeIds().isEmpty()) {
+            throw new PretApiException(HttpStatus.BAD_REQUEST, "EMPTY_SELECTION",
+                    "Veuillez sélectionner au moins un dossier pour le traitement groupé.");
+        }
+        if (isBlank(req.actionCode())) {
+            throw new PretApiException(HttpStatus.BAD_REQUEST, "ACTION_REQUIRED",
+                    "Veuillez indiquer l’action de traitement groupé à exécuter.");
+        }
+
+        int succeeded = 0;
+        List<String> errors = new ArrayList<>();
+        String actionCode = req.actionCode().trim();
+
+        for (Long demandeId : req.demandeIds()) {
+            if (demandeId == null) continue;
+            PretDemande d = demandeRepo.findById(demandeId).orElse(null);
+            if (d == null) {
+                errors.add("Dossier #" + demandeId + " introuvable.");
+                continue;
+            }
+            String ref = d.getDossierNumber() != null ? d.getDossierNumber() : ("#" + d.getId());
+            try {
+                executeTransition(
+                        d.getId(),
+                        new ExecuteTransitionRequest(actionCode, req.reasonCode(), req.comment()),
+                        auth
+                );
+                succeeded++;
+            } catch (PretApiException ex) {
+                errors.add(ref + " : " + ex.getMessage());
+            } catch (Exception ex) {
+                errors.add(ref + " : erreur lors du traitement groupé.");
+            }
+        }
+        return new BatchTransitionResponse(succeeded, errors);
+    }
+
+    private void assertCanAccessDemande(PretDemande d, MyAccessResponse access) {
+        if (access == null || roleService.isGlobalStructureScope(access)) return;
+        PretPrestationVersion ver = versionRepo.findById(d.getVersionId()).orElse(null);
+        PretPrestation pres = ver != null ? prestationRepo.findById(ver.getPrestationId()).orElse(null) : null;
+        roleService.assertCanAccessStructure(access, pres != null ? pres.getStructureCode() : null, "ce dossier");
+    }
+
     private BoDemandeListItem toListItem(
             PretDemande d,
             PretPrestationVersion ver,
             PretPrestation pres,
-            Adherent adh
+            Adherent adh,
+            Map<String, String> structureLabels,
+            MyAccessResponse access
     ) {
-        PretWorkflowEtape wf = workflowRepo.findByVersionIdOrderByStepOrderAscIdAsc(d.getVersionId())
-                .stream()
-                .filter(w -> w.getCode().equalsIgnoreCase(d.getStatus()))
-                .findFirst()
-                .orElse(null);
+        List<PretWorkflowEtape> wfSteps = workflowRepo.findByVersionIdOrderByStepOrderAscIdAsc(d.getVersionId());
+        Map<String, PretWorkflowEtape> wfByCode = wfSteps.stream()
+                .collect(Collectors.toMap(w -> w.getCode().toUpperCase(Locale.ROOT), w -> w, (a, b) -> a));
+        PretWorkflowEtape wf = d.getStatus() != null ? wfByCode.get(d.getStatus().toUpperCase(Locale.ROOT)) : null;
 
         String memberName = adh != null ? buildAdherentName(adh) : "Adhérent #" + d.getMemberId();
         String memberGrade = d.getGradeSnapshot() != null
@@ -496,16 +753,54 @@ public class PretDemandeBackofficeService {
         String badgeKind = wf != null ? wf.getBadgeKind() : (isDesiste ? "danger" : "neutral");
         boolean isFinal = isDesiste || (wf != null && wf.isFinalState());
 
+        String structCode = pres != null && !isBlank(pres.getStructureCode())
+                ? pres.getStructureCode().trim().toUpperCase(Locale.ROOT)
+                : null;
+        String structLabel = structCode != null && structureLabels != null
+                ? structureLabels.getOrDefault(structCode, structCode)
+                : structCode;
+
+        boolean canSendDaf = false;
+        List<BoBatchActionOption> availableActions = List.of();
+        if (!isFinal && wf != null && access != null) {
+            List<TransitionItem> transitions = readTransitions(wf.getTransitionsJson());
+            if (roleService.canSendToDaf(access)) {
+                canSendDaf = transitions.stream()
+                        .anyMatch(t -> isDafTransmissionTransition(t, wfByCode.get(
+                                t.targetStateCode() != null ? t.targetStateCode().trim().toUpperCase(Locale.ROOT) : "")));
+            }
+            availableActions = transitions.stream()
+                    .filter(t -> {
+                        PretWorkflowEtape target = wfByCode.get(
+                                t.targetStateCode() != null ? t.targetStateCode().trim().toUpperCase(Locale.ROOT) : "");
+                        return hasTransitionPermission(access, t, target);
+                    })
+                    .map(t -> {
+                        PretWorkflowEtape target = wfByCode.get(
+                                t.targetStateCode() != null ? t.targetStateCode().trim().toUpperCase(Locale.ROOT) : "");
+                        return new BoBatchActionOption(
+                                t.actionCode(),
+                                t.actionLabel(),
+                                t.targetStateCode(),
+                                target != null ? target.getBackofficeLabel() : t.targetStateCode(),
+                                t.requiresReason(),
+                                t.requiresComment()
+                        );
+                    })
+                    .toList();
+        }
+
         return new BoDemandeListItem(
                 d.getId(),
                 d.getDossierNumber() != null ? d.getDossierNumber() : "DOS-" + d.getId(),
                 d.getVersionId(),
+                pres != null ? pres.getId() : null,
                 pres != null ? pres.getCode() : null,
                 pres != null ? pres.getLabel() : "Prestation",
                 ver != null ? ver.getCampaignTitle() : null,
                 ver != null && ver.getNature() != null ? ver.getNature() : "PRET",
                 d.getMemberId(),
-                adh != null ? adh.getMatricule() : null,
+                d.getMatricule() != null ? d.getMatricule() : (adh != null ? adh.getMatricule() : null),
                 memberName,
                 memberGrade,
                 d.getRequestedAmount(),
@@ -519,7 +814,11 @@ public class PretDemandeBackofficeService {
                 badgeKind,
                 isFinal,
                 d.getSubmittedDate(),
-                d.getUpdatedAtUtc()
+                d.getUpdatedAtUtc(),
+                structCode,
+                structLabel,
+                canSendDaf,
+                availableActions
         );
     }
 
@@ -528,7 +827,7 @@ public class PretDemandeBackofficeService {
         PretPrestation pres = ver != null ? prestationRepo.findById(ver.getPrestationId()).orElse(null) : null;
         Adherent adh = adherentRepo.findById(d.getMemberId()).orElse(null);
 
-        BoDemandeListItem summary = toListItem(d, ver, pres, adh);
+        BoDemandeListItem summary = toListItem(d, ver, pres, adh, referentielService.getStructureLabelMap(), access);
         List<PretWorkflowEtape> wfSteps = workflowRepo.findByVersionIdOrderByStepOrderAscIdAsc(d.getVersionId());
         Map<String, PretWorkflowEtape> wfByCode = wfSteps.stream()
                 .collect(Collectors.toMap(w -> w.getCode().toUpperCase(Locale.ROOT), w -> w, (a, b) -> a));
@@ -546,7 +845,7 @@ public class PretDemandeBackofficeService {
                                     t.requiredPermission(),
                                     t.requiresReason(),
                                     t.requiresComment(),
-                                    hasTransitionPermission(access, t.requiredPermission())
+                                    hasTransitionPermission(access, t, target)
                             );
                         }).toList();
 
@@ -817,6 +1116,34 @@ public class PretDemandeBackofficeService {
         return lines;
     }
 
+    private boolean isDafTransmissionTransition(TransitionItem transition, PretWorkflowEtape targetStep) {
+        if (transition == null) return false;
+        String req = transition.requiredPermission() != null ? transition.requiredPermission().trim().toLowerCase(Locale.ROOT) : "";
+        String actionU = transition.actionCode() != null ? transition.actionCode().trim().toUpperCase(Locale.ROOT) : "";
+        String targetU = transition.targetStateCode() != null ? transition.targetStateCode().trim().toUpperCase(Locale.ROOT) : "";
+        if (req.startsWith("finance:") || req.startsWith("transfers:") || actionU.contains("RETOUR")) {
+            return false;
+        }
+        if ("business:send_daf".equals(req)) return true;
+        if (targetU.contains("ENVOI_DAF") || actionU.contains("ENVOYER_DAF") || actionU.contains("RENVOYER_DAF")) {
+            return true;
+        }
+        if (targetStep != null && "DAF_VALIDATOR".equalsIgnoreCase(targetStep.getResponsibleRole())
+                && !targetU.equals("VISE") && !targetU.equals("VIRE")) {
+            return true;
+        }
+        return false;
+    }
+
+    private boolean hasTransitionPermission(MyAccessResponse access, TransitionItem transition, PretWorkflowEtape targetStep) {
+        if (access == null || transition == null) return false;
+        if (roleService.isAdmin(access)) return true;
+        if (isDafTransmissionTransition(transition, targetStep)) {
+            return roleService.canSendToDaf(access);
+        }
+        return hasTransitionPermission(access, transition.requiredPermission());
+    }
+
     private boolean hasTransitionPermission(MyAccessResponse access, String required) {
         if (access == null) return false;
         if (access.profil() == Profil.ADMIN) return true;
@@ -841,7 +1168,14 @@ public class PretDemandeBackofficeService {
     }
 
     @Transactional(readOnly = true)
-    public List<Map<String, Object>> exportDemandes(String search, String status) {
+    public List<Map<String, Object>> exportDemandes(
+            String search,
+            String status,
+            Long prestationId,
+            Integer year,
+            Authentication auth
+    ) {
+        MyAccessResponse access = auth != null ? roleService.getAccessForUsername(auth.getName()) : null;
         List<PretDemande> all = demandeRepo.findAllByOrderByIdDesc();
         String q = search != null ? search.trim().toLowerCase(Locale.ROOT) : "";
         String stFilter = status != null && !"all".equalsIgnoreCase(status) ? status.trim().toUpperCase(Locale.ROOT) : "";
@@ -852,6 +1186,7 @@ public class PretDemandeBackofficeService {
                 .collect(Collectors.toMap(PretPrestation::getId, p -> p));
         Map<Long, Adherent> adherents = adherentRepo.findAll().stream()
                 .collect(Collectors.toMap(Adherent::getId, a -> a));
+        Map<String, String> structureLabels = referentielService.getStructureLabelMap();
         Map<Long, PretContrat> contratsByDemande = contratRepo.findAll().stream()
                 .filter(c -> c.getRequestId() != null)
                 .collect(Collectors.toMap(PretContrat::getRequestId, c -> c, (a, b) -> b));
@@ -866,8 +1201,20 @@ public class PretDemandeBackofficeService {
             }
             PretPrestationVersion ver = versions.get(d.getVersionId());
             PretPrestation pres = ver != null ? prestations.get(ver.getPrestationId()) : null;
+            if (access != null && !roleService.canAccessStructure(access, pres != null ? pres.getStructureCode() : null)) {
+                continue;
+            }
+            if (prestationId != null && (pres == null || !prestationId.equals(pres.getId()))) {
+                continue;
+            }
+            if (year != null) {
+                Integer dYear = resolveDemandeYear(d, ver);
+                if (dYear == null || !year.equals(dYear)) {
+                    continue;
+                }
+            }
             Adherent adh = adherents.get(d.getMemberId());
-            BoDemandeListItem item = toListItem(d, ver, pres, adh);
+            BoDemandeListItem item = toListItem(d, ver, pres, adh, structureLabels, access);
 
             if (!q.isEmpty()) {
                 boolean matches = contains(item.dossierNumber(), q)
@@ -906,6 +1253,7 @@ public class PretDemandeBackofficeService {
             Map<String, Object> row = new LinkedHashMap<>();
             // 1. Dossier & Workflow
             row.put("N° Dossier", item.dossierNumber());
+            row.put("Structure métier", item.structureLabel() != null ? item.structureLabel() : "");
             row.put("Prestation", item.prestationLabel());
             row.put("Code Prestation", item.prestationCode());
             row.put("Campagne", item.campaignTitle() != null ? item.campaignTitle() : "");
@@ -932,7 +1280,8 @@ public class PretDemandeBackofficeService {
             row.put("Date fin", d.getEndDate() != null ? d.getEndDate().toString() : "");
 
             // 3. Adhérent (snapshot au moment de la création de la demande, avec fallback)
-            row.put("Matricule (PPR)", snapVal(snap, "matricule", adh != null ? adh.getMatricule() : ""));
+            row.put("Matricule (PPR)", snapVal(snap, "matricule",
+                    d.getMatricule() != null ? d.getMatricule() : (adh != null ? adh.getMatricule() : "")));
             row.put("Nom (à la demande)", snapVal(snap, "nom", adh != null ? adh.getNom_adherent() : ""));
             row.put("Prénom (à la demande)", snapVal(snap, "prenom", adh != null ? adh.getPrenom_adherent() : ""));
             row.put("Nom complet (à la demande)", snapVal(snap, "nomComplet", item.memberName()));

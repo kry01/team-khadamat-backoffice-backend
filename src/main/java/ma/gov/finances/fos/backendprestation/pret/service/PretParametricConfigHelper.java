@@ -363,7 +363,9 @@ public class PretParametricConfigHelper {
                 c.previousBudget() != null && !c.previousBudget().isBlank() ? c.previousBudget() : null,
                 c.budgetAugmentation() != null && !c.budgetAugmentation().isBlank() ? c.budgetAugmentation() : null,
                 c.primeFirstDueShift() != null && c.primeFirstDueShift() > 0 ? c.primeFirstDueShift() : 0,
-                defaultUpper(c.notaryRibPhase(), "NONE")
+                defaultUpper(c.notaryRibPhase(), "NONE"),
+                c.budgetAugmentations() != null ? c.budgetAugmentations() : List.of(),
+                c.placesAugmentations() != null ? c.placesAugmentations() : List.of()
         );
     }
 
@@ -425,6 +427,8 @@ public class PretParametricConfigHelper {
         pv.setQuotaMode(defaultUpper(cfg.quotaMode(), "BUDGET"));
         pv.setPreviousBudget(optDecimal(cfg.previousBudget(), 2));
         pv.setBudgetAugmentation(optDecimal(cfg.budgetAugmentation(), 2));
+        pv.setBudgetAugmentationsJson(writeJsonSafe(cfg.budgetAugmentations() != null ? cfg.budgetAugmentations() : List.of()));
+        pv.setPlacesAugmentationsJson(writeJsonSafe(cfg.placesAugmentations() != null ? cfg.placesAugmentations() : List.of()));
         pv.setAllowWithdrawal(cfg.allowWithdrawal());
         String wsStr = cfg.withdrawalStatuses().stream()
                 .filter(s -> s != null && !s.isBlank())
@@ -491,6 +495,10 @@ public class PretParametricConfigHelper {
             r.setAllocatedBudget(optDecimal(item.allocatedBudget(), 2));
             r.setPreviousAllocatedBudget(optDecimal(item.previousAllocatedBudget(), 2));
             r.setAllocatedBudgetAugmentation(optDecimal(item.allocatedBudgetAugmentation(), 2));
+            r.setAllocatedBudgetAugmentationsJson(writeJsonSafe(
+                    item.allocatedBudgetAugmentations() != null ? item.allocatedBudgetAugmentations() : List.of()));
+            r.setAllocatedPlacesAugmentationsJson(writeJsonSafe(
+                    item.allocatedPlacesAugmentations() != null ? item.allocatedPlacesAugmentations() : List.of()));
             r.setDisplayOrder(item.displayOrder() != null ? item.displayOrder() : idx);
             PretPlageMontant savedRange = ranges.saveAndFlush(r);
             savedRangeIdsByIndex.add(savedRange.getId());
@@ -711,7 +719,9 @@ public class PretParametricConfigHelper {
                         r.getAllocatedPlaces(),
                         str(r.getAllocatedBudget()),
                         str(r.getPreviousAllocatedBudget()),
-                        str(r.getAllocatedBudgetAugmentation())
+                        str(r.getAllocatedBudgetAugmentation()),
+                        readJsonList(r.getAllocatedBudgetAugmentationsJson(), new TypeReference<>() {}),
+                        readJsonList(r.getAllocatedPlacesAugmentationsJson(), new TypeReference<>() {})
                 )).toList();
 
         Map<Long, Integer> rangeIndexById = new HashMap<>();
@@ -810,7 +820,9 @@ public class PretParametricConfigHelper {
                 str(pv.getPreviousBudget()),
                 str(pv.getBudgetAugmentation()),
                 pv.getPrimeFirstDueShift() != null ? pv.getPrimeFirstDueShift() : 0,
-                defaultUpper(pv.getNotaryRibPhase(), "NONE")
+                defaultUpper(pv.getNotaryRibPhase(), "NONE"),
+                readJsonList(pv.getBudgetAugmentationsJson(), new TypeReference<>() {}),
+                readJsonList(pv.getPlacesAugmentationsJson(), new TypeReference<>() {})
         );
     }
 

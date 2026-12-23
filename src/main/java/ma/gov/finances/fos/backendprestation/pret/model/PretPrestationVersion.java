@@ -116,6 +116,14 @@ public class PretPrestationVersion {
     @Column(name = "augmentation_budget", precision = 18, scale = 2)
     private BigDecimal budgetAugmentation;
 
+    @Nationalized
+    @Column(name = "historique_augmentations_budget_json", columnDefinition = "NVARCHAR(MAX)")
+    private String budgetAugmentationsJson;
+
+    @Nationalized
+    @Column(name = "historique_augmentations_places_json", columnDefinition = "NVARCHAR(MAX)")
+    private String placesAugmentationsJson;
+
     @Column(name = "autoriser_desistement", nullable = false)
     private boolean allowWithdrawal = true;
 

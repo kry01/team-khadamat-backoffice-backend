@@ -81,6 +81,14 @@ public class PretPlageMontant {
     @Column(name = "augmentation_budget_alloue", precision = 18, scale = 2)
     private BigDecimal allocatedBudgetAugmentation;
 
+    @Nationalized
+    @Column(name = "historique_augmentations_budget_json", columnDefinition = "NVARCHAR(MAX)")
+    private String allocatedBudgetAugmentationsJson;
+
+    @Nationalized
+    @Column(name = "historique_augmentations_places_json", columnDefinition = "NVARCHAR(MAX)")
+    private String allocatedPlacesAugmentationsJson;
+
     @Column(name = "ordre", nullable = false)
     private Integer displayOrder = 1;
 }

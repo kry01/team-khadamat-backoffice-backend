@@ -22,15 +22,18 @@ public class PretUserService {
     private final GestionnaireRepository gestionnaireRepository;
     private final PasswordEncoder passwordEncoder;
     private final PretRoleService roleService;
+    private final PretReferentielService referentielService;
 
     public PretUserService(
             GestionnaireRepository gestionnaireRepository,
             PasswordEncoder passwordEncoder,
-            PretRoleService roleService
+            PretRoleService roleService,
+            PretReferentielService referentielService
     ) {
         this.gestionnaireRepository = gestionnaireRepository;
         this.passwordEncoder = passwordEncoder;
         this.roleService = roleService;
+        this.referentielService = referentielService;
     }
 
     public List<PretUserResponse> search(String query, String status) {
@@ -46,7 +49,8 @@ public class PretUserService {
                             || containsIgnoreCase(g.getNom(), q)
                             || containsIgnoreCase(g.getPrenom(), q)
                             || containsIgnoreCase(g.getEmail(), q)
-                            || containsIgnoreCase(g.getMatricule(), q);
+                            || containsIgnoreCase(g.getMatricule(), q)
+                            || containsIgnoreCase(g.getStructureCode(), q);
                 })
                 .sorted(Comparator.comparing(Gestionnaire::getId).reversed())
                 .map(this::toResponse)
@@ -79,6 +83,8 @@ public class PretUserService {
         g.setPassword(passwordEncoder.encode(request.password()));
         g.setEmail(blankToNull(request.email()));
         g.setProfil(request.profil());
+        g.setStructureCode(normalizeStructureCode(request.structureCode()));
+        g.setNiveauIntervention(validateNiveau(request.niveauIntervention()));
         g.setActif(true);
         g.setTentativesEchec(0);
         g.setDateCreation(LocalDateTime.now());
@@ -97,6 +103,8 @@ public class PretUserService {
         g.setPrenom(request.prenom().trim());
         g.setEmail(blankToNull(request.email()));
         g.setProfil(request.profil());
+        g.setStructureCode(normalizeStructureCode(request.structureCode()));
+        g.setNiveauIntervention(validateNiveau(request.niveauIntervention()));
         g.setDateModification(LocalDateTime.now());
 
         Gestionnaire saved = gestionnaireRepository.save(g);
@@ -129,6 +137,10 @@ public class PretUserService {
     private PretUserResponse toResponse(Gestionnaire g) {
         String fullName = ((g.getPrenom() != null ? g.getPrenom() : "") + " " + (g.getNom() != null ? g.getNom() : "")).trim();
         List<PretRole> roles = roleService.getRolesForUser(g.getId(), g.getProfil());
+        String structCode = normalizeStructureCode(g.getStructureCode());
+        String structLabel = structCode != null
+                ? referentielService.getStructureLabelMap().getOrDefault(structCode, structCode)
+                : null;
         return new PretUserResponse(
                 g.getId(),
                 g.getMatricule(),
@@ -143,8 +155,25 @@ public class PretUserService {
                 g.getDateCreation(),
                 g.getDerniereConnexion(),
                 roles.stream().map(PretRole::getId).toList(),
-                roles.stream().map(PretRole::getName).toList()
+                roles.stream().map(PretRole::getName).toList(),
+                structCode,
+                structLabel,
+                g.getNiveauIntervention()
         );
+    }
+
+    private static String normalizeStructureCode(String code) {
+        if (code == null || code.isBlank()) return null;
+        return code.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static Integer validateNiveau(Integer niveau) {
+        if (niveau == null) return null;
+        if (niveau != 1 && niveau != 2) {
+            throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_INTERVENTION_LEVEL",
+                    "Le niveau d'intervention doit être 1 (Instruction / validation individuelle) ou 2 (Supervision / transmission DAF).");
+        }
+        return niveau;
     }
 
     private static boolean containsIgnoreCase(String value, String needle) {

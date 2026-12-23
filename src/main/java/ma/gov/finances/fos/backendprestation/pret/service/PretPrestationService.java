@@ -10,6 +10,7 @@ import ma.gov.finances.fos.backendprestation.pret.repository.PretPrestationRepos
 import ma.gov.finances.fos.backendprestation.pret.repository.PretPrestationVersionRepository;
 import ma.gov.finances.fos.backendprestation.pret.repository.PretTypePrestationRepository;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,30 +31,43 @@ public class PretPrestationService {
     private final PretPrestationVersionRepository versionRepository;
     private final PretDemandeRepository demandeRepository;
     private final PretParametricConfigHelper configHelper;
+    private final PretRoleService roleService;
+    private final PretReferentielService referentielService;
 
     public PretPrestationService(
             PretPrestationRepository prestationRepository,
             PretTypePrestationRepository typeRepository,
             PretPrestationVersionRepository versionRepository,
             PretDemandeRepository demandeRepository,
-            PretParametricConfigHelper configHelper
+            PretParametricConfigHelper configHelper,
+            PretRoleService roleService,
+            PretReferentielService referentielService
     ) {
         this.prestationRepository = prestationRepository;
         this.typeRepository = typeRepository;
         this.versionRepository = versionRepository;
         this.demandeRepository = demandeRepository;
         this.configHelper = configHelper;
+        this.roleService = roleService;
+        this.referentielService = referentielService;
     }
 
-    public List<PrestationResponse> listAll() {
+    public List<PrestationResponse> listAll(Authentication auth) {
+        MyAccessResponse access = auth != null ? roleService.getAccessForUsername(auth.getName()) : null;
+        Map<String, String> structureLabels = referentielService.getStructureLabelMap();
         return prestationRepository.findAllByOrderByDisplayOrderAscIdAsc().stream()
-                .map(this::toResponse)
+                .filter(p -> access == null || roleService.canAccessStructure(access, p.getStructureCode()))
+                .map(p -> toResponse(p, structureLabels))
                 .toList();
     }
 
-    public PrestationResponse getById(Long id) {
+    public PrestationResponse getById(Long id, Authentication auth) {
         PretPrestation entity = prestationRepository.findById(id)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
+        if (auth != null) {
+            MyAccessResponse access = roleService.getAccessForUsername(auth.getName());
+            roleService.assertCanAccessStructure(access, entity.getStructureCode(), "cette prestation");
+        }
         return toResponse(entity);
     }
 
@@ -62,7 +76,8 @@ public class PretPrestationService {
      * la configuration du modèle (type template) choisi. Aucun lien n'est conservé avec le modèle.
      */
     @Transactional
-    public PrestationResponse create(SavePrestationRequest request) {
+    public PrestationResponse create(SavePrestationRequest request, Authentication auth) {
+        MyAccessResponse access = auth != null ? roleService.getAccessForUsername(auth.getName()) : null;
         PretTypePrestation template = null;
         if (request.templateTypeId() != null) {
             template = typeRepository.findById(request.templateTypeId())
@@ -80,7 +95,7 @@ public class PretPrestationService {
         int requestedOrder = (request.displayOrder() != null && request.displayOrder() > 0)
                 ? request.displayOrder()
                 : (int) prestationRepository.count() + 1;
-        applyFields(entity, request, normalizedCode);
+        applyFields(entity, request, normalizedCode, access);
         entity.setDisplayOrder(requestedOrder);
         entity.setTemplateLabel(template != null ? template.getLabel() : "Personnalisé");
         entity.setCreatedAtUtc(LocalDateTime.now(ZoneOffset.UTC));
@@ -115,9 +130,13 @@ public class PretPrestationService {
     }
 
     @Transactional
-    public PrestationResponse update(Long id, SavePrestationRequest request) {
+    public PrestationResponse update(Long id, SavePrestationRequest request, Authentication auth) {
         PretPrestation entity = prestationRepository.findById(id)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
+        MyAccessResponse access = auth != null ? roleService.getAccessForUsername(auth.getName()) : null;
+        if (access != null) {
+            roleService.assertCanAccessStructure(access, entity.getStructureCode(), "cette prestation");
+        }
 
         String normalizedCode = request.code().trim().toUpperCase();
         prestationRepository.findByCodeIgnoreCase(normalizedCode)
@@ -130,7 +149,7 @@ public class PretPrestationService {
         int requestedOrder = (request.displayOrder() != null && request.displayOrder() > 0)
                 ? request.displayOrder()
                 : (entity.getDisplayOrder() != null && entity.getDisplayOrder() > 0 ? entity.getDisplayOrder() : 1);
-        applyFields(entity, request, normalizedCode);
+        applyFields(entity, request, normalizedCode, access);
         entity.setDisplayOrder(requestedOrder);
         PretPrestation saved = prestationRepository.saveAndFlush(entity);
         reorderPrestations(saved, requestedOrder);
@@ -138,18 +157,24 @@ public class PretPrestationService {
     }
 
     @Transactional
-    public PrestationResponse toggleActive(Long id) {
+    public PrestationResponse toggleActive(Long id, Authentication auth) {
         PretPrestation entity = prestationRepository.findById(id)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
+        if (auth != null) {
+            roleService.assertCanAccessStructure(roleService.getAccessForUsername(auth.getName()), entity.getStructureCode(), "cette prestation");
+        }
         entity.setActive(!entity.isActive());
         PretPrestation saved = prestationRepository.save(entity);
         return toResponse(saved);
     }
 
     @Transactional
-    public void delete(Long id) {
+    public void delete(Long id, Authentication auth) {
         PretPrestation entity = prestationRepository.findById(id)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
+        if (auth != null) {
+            roleService.assertCanAccessStructure(roleService.getAccessForUsername(auth.getName()), entity.getStructureCode(), "cette prestation");
+        }
 
         List<PretPrestationVersion> versions = versionRepository.findByPrestationIdOrderByIdDesc(id);
         boolean hasPublishedVersion = versions.stream().anyMatch(this::wasEverPublished);
@@ -190,21 +215,27 @@ public class PretPrestationService {
 
     // ===== VERSIONS & PARAMÉTRAGE COMPLET (TOTALEMENT ISOLÉ DES MODÈLES) =====
 
-    public VersionDetailResponse getVersionDetail(Long versionId) {
+    public VersionDetailResponse getVersionDetail(Long versionId, Authentication auth) {
         PretPrestationVersion pv = versionRepository.findById(versionId)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "VERSION_NOT_FOUND", "Version de prestation introuvable."));
         PretPrestation prestation = prestationRepository.findById(pv.getPrestationId())
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
+        if (auth != null) {
+            roleService.assertCanAccessStructure(roleService.getAccessForUsername(auth.getName()), prestation.getStructureCode(), "cette prestation");
+        }
         return buildVersionDetail(prestation, pv);
     }
 
     @Transactional
-    public VersionDetailResponse saveVersionFullConfig(Long versionId, SaveVersionFullRequest request) {
+    public VersionDetailResponse saveVersionFullConfig(Long versionId, SaveVersionFullRequest request, Authentication auth) {
         PretPrestationVersion pv = versionRepository.findById(versionId)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "VERSION_NOT_FOUND", "Version de prestation introuvable."));
 
         PretPrestation prestation = prestationRepository.findById(pv.getPrestationId())
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
+        if (auth != null) {
+            roleService.assertCanAccessStructure(roleService.getAccessForUsername(auth.getName()), prestation.getStructureCode(), "cette prestation");
+        }
 
         if ("PUBLIEE".equalsIgnoreCase(pv.getStatus()) && prestation.isActive()) {
             throw new PretApiException(HttpStatus.CONFLICT, "PRESTATION_PUBLISHED_ACTIVE",
@@ -223,9 +254,12 @@ public class PretPrestationService {
     }
 
     @Transactional
-    public VersionDetailResponse createDraftVersion(Long prestationId, CreateVersionRequest request) {
+    public VersionDetailResponse createDraftVersion(Long prestationId, CreateVersionRequest request, Authentication auth) {
         PretPrestation prestation = prestationRepository.findById(prestationId)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
+        if (auth != null) {
+            roleService.assertCanAccessStructure(roleService.getAccessForUsername(auth.getName()), prestation.getStructureCode(), "cette prestation");
+        }
 
         String verNum = request.versionNumber().trim();
         if (versionRepository.existsByPrestationIdAndVersionNumberIgnoreCase(prestationId, verNum)) {
@@ -274,7 +308,7 @@ public class PretPrestationService {
     }
 
     @Transactional
-    public VersionDetailResponse changeVersionStatus(Long versionId, String status) {
+    public VersionDetailResponse changeVersionStatus(Long versionId, String status, Authentication auth) {
         String normalized = status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
         if (!VALID_VERSION_STATUSES.contains(normalized)) {
             throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_STATUS",
@@ -283,6 +317,11 @@ public class PretPrestationService {
 
         PretPrestationVersion pv = versionRepository.findById(versionId)
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "VERSION_NOT_FOUND", "Version de prestation introuvable."));
+        PretPrestation prestation = prestationRepository.findById(pv.getPrestationId())
+                .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
+        if (auth != null) {
+            roleService.assertCanAccessStructure(roleService.getAccessForUsername(auth.getName()), prestation.getStructureCode(), "cette prestation");
+        }
 
         if ("PUBLIEE".equals(normalized)) {
             if (pv.getEndDate() != null) {
@@ -314,9 +353,6 @@ public class PretPrestationService {
         pv.setStatus(normalized);
         pv.setUpdatedAtUtc(LocalDateTime.now(ZoneOffset.UTC));
         PretPrestationVersion saved = versionRepository.saveAndFlush(pv);
-
-        PretPrestation prestation = prestationRepository.findById(pv.getPrestationId())
-                .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND", "Prestation introuvable."));
         return buildVersionDetail(prestation, saved);
     }
 
@@ -342,7 +378,7 @@ public class PretPrestationService {
         );
     }
 
-    private void applyFields(PretPrestation entity, SavePrestationRequest request, String normalizedCode) {
+    private void applyFields(PretPrestation entity, SavePrestationRequest request, String normalizedCode, MyAccessResponse access) {
         entity.setCode(normalizedCode);
         entity.setLabel(request.label().trim());
         entity.setLabelAr(blankToNull(request.labelAr()));
@@ -356,6 +392,13 @@ public class PretPrestationService {
         entity.setBadgeAr(blankToNull(request.badgeAr()));
         entity.setDisplayOrder(request.displayOrder() != null && request.displayOrder() > 0 ? request.displayOrder() : 1);
         entity.setActive(request.active());
+
+        if (access != null && !roleService.isGlobalStructureScope(access) && access.structureCode() != null && !access.structureCode().isBlank()) {
+            entity.setStructureCode(access.structureCode().trim().toUpperCase(Locale.ROOT));
+        } else {
+            String sc = blankToNull(request.structureCode());
+            entity.setStructureCode(sc != null ? sc.toUpperCase(Locale.ROOT) : null);
+        }
     }
 
     /**
@@ -398,6 +441,10 @@ public class PretPrestationService {
     }
 
     private PrestationResponse toResponse(PretPrestation p) {
+        return toResponse(p, referentielService.getStructureLabelMap());
+    }
+
+    private PrestationResponse toResponse(PretPrestation p, Map<String, String> structureLabels) {
         List<PretPrestationVersion> versionEntities = versionRepository.findByPrestationIdOrderByIdDesc(p.getId());
         List<VersionSummaryResponse> versions = versionEntities.stream()
                 .map(configHelper::toVersionSummary)
@@ -406,6 +453,9 @@ public class PretPrestationService {
         long demandesCount = versionIds.isEmpty() ? 0 : demandeRepository.countByVersionIdIn(versionIds);
         boolean hasPublished = versionEntities.stream().anyMatch(this::wasEverPublished);
         boolean deletable = !hasPublished && demandesCount == 0;
+        String sc = blankToNull(p.getStructureCode());
+        String scUpper = sc != null ? sc.toUpperCase(Locale.ROOT) : null;
+        String sLabel = scUpper != null ? structureLabels.getOrDefault(scUpper, scUpper) : null;
 
         return new PrestationResponse(
                 p.getId(),
@@ -427,7 +477,9 @@ public class PretPrestationService {
                 p.getCreatedAtUtc(),
                 versions,
                 demandesCount,
-                deletable
+                deletable,
+                scUpper,
+                sLabel
         );
     }
 

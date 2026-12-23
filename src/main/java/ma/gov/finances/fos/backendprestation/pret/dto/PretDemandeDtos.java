@@ -11,10 +11,36 @@ import java.util.Map;
 public final class PretDemandeDtos {
     private PretDemandeDtos() {}
 
+    public record BoBatchActionOption(
+            String actionCode,
+            String actionLabel,
+            String targetStateCode,
+            String targetBackofficeLabel,
+            boolean requiresReason,
+            boolean requiresComment
+    ) {}
+
+    public record BoPrestationFilterOption(
+            Long id,
+            String code,
+            String label,
+            String structureCode,
+            String structureLabel,
+            boolean active,
+            long demandesCount,
+            List<Integer> availableYears
+    ) {}
+
+    public record BoDemandeFilterMetadata(
+            List<BoPrestationFilterOption> prestations,
+            List<Integer> years
+    ) {}
+
     public record BoDemandeListItem(
             Long id,
             String dossierNumber,
             Long versionId,
+            Long prestationId,
             String prestationCode,
             String prestationLabel,
             String campaignTitle,
@@ -34,7 +60,11 @@ public final class PretDemandeDtos {
             String badgeKind,
             boolean finalState,
             LocalDate submittedDate,
-            LocalDateTime updatedAtUtc
+            LocalDateTime updatedAtUtc,
+            String structureCode,
+            String structureLabel,
+            boolean canSendToDaf,
+            List<BoBatchActionOption> availableActions
     ) {}
 
     public record BoAvailableTransition(
@@ -172,5 +202,27 @@ public final class PretDemandeDtos {
             String notaryPhone,
             String notaryAddress,
             @NotBlank String notaryRib
+    ) {}
+
+    public record BatchSendToDafRequest(
+            List<Long> demandeIds,
+            String comment
+    ) {}
+
+    public record BatchSendToDafResponse(
+            int succeededCount,
+            List<String> errors
+    ) {}
+
+    public record BatchTransitionRequest(
+            List<Long> demandeIds,
+            @NotBlank String actionCode,
+            String reasonCode,
+            String comment
+    ) {}
+
+    public record BatchTransitionResponse(
+            int succeededCount,
+            List<String> errors
     ) {}
 }

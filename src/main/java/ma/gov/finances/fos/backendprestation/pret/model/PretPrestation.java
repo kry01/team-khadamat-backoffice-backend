@@ -71,6 +71,10 @@ public class PretPrestation {
     @Column(name = "actif", nullable = false)
     private boolean active = true;
 
+    /** Code de la structure métier (référentiel STRUCTURE_METIER) chargée du traitement et du suivi. */
+    @Column(name = "structure_code", length = 60)
+    private String structureCode;
+
     @Column(name = "date_creation", nullable = false)
     private LocalDateTime createdAtUtc = LocalDateTime.now(ZoneOffset.UTC);
 }

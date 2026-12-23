@@ -9,6 +9,7 @@ import ma.gov.finances.fos.backendprestation.pret.model.PretRole;
 import ma.gov.finances.fos.backendprestation.pret.model.PretRolePermission;
 import ma.gov.finances.fos.backendprestation.pret.model.PretUserRole;
 import ma.gov.finances.fos.backendprestation.pret.repository.PretPermissionRepository;
+import ma.gov.finances.fos.backendprestation.pret.repository.PretReferentielRepository;
 import ma.gov.finances.fos.backendprestation.pret.repository.PretRolePermissionRepository;
 import ma.gov.finances.fos.backendprestation.pret.repository.PretRoleRepository;
 import ma.gov.finances.fos.backendprestation.pret.repository.PretUserRoleRepository;
@@ -32,19 +33,22 @@ public class PretRoleService {
     private final PretRolePermissionRepository rolePermissionRepository;
     private final PretUserRoleRepository userRoleRepository;
     private final GestionnaireRepository gestionnaireRepository;
+    private final PretReferentielRepository referentielRepository;
 
     public PretRoleService(
             PretRoleRepository roleRepository,
             PretPermissionRepository permissionRepository,
             PretRolePermissionRepository rolePermissionRepository,
             PretUserRoleRepository userRoleRepository,
-            GestionnaireRepository gestionnaireRepository
+            GestionnaireRepository gestionnaireRepository,
+            PretReferentielRepository referentielRepository
     ) {
         this.roleRepository = roleRepository;
         this.permissionRepository = permissionRepository;
         this.rolePermissionRepository = rolePermissionRepository;
         this.userRoleRepository = userRoleRepository;
         this.gestionnaireRepository = gestionnaireRepository;
+        this.referentielRepository = referentielRepository;
     }
 
     @Transactional
@@ -67,7 +71,8 @@ public class PretRoleService {
                 new Object[]{"requests:review", "Instruire et contrôler les pièces justificatives", "Traitement métier", 3},
                 new Object[]{"requests:rescan", "Demander un nouveau scan des pièces", "Traitement métier", 4},
                 new Object[]{"business:approve", "Valider ou rejeter un dossier métier", "Traitement métier", 5},
-                new Object[]{"finance:read", "Consulter les dossiers financiers (DAF)", "Finance & DAF", 6},
+                new Object[]{"business:send_daf", "Transmettre les dossiers validés à la DAF (Niveau 2)", "Traitement métier", 6},
+                new Object[]{"finance:read", "Consulter les dossiers financiers (DAF)", "Finance & DAF", 7},
                 new Object[]{"finance:approve", "Accorder le visa financier DAF", "Finance & DAF", 7},
                 new Object[]{"cmr:write", "Traiter les confirmations CMR (retraités)", "Finance & DAF", 8},
                 new Object[]{"transfers:write", "Générer les ordres de virement (OV)", "Finance & DAF", 9},
@@ -308,15 +313,100 @@ public class PretRoleService {
         }
 
         String fullName = ((g.getPrenom() != null ? g.getPrenom() : "") + " " + (g.getNom() != null ? g.getNom() : "")).trim();
+        String structCode = g.getStructureCode() != null && !g.getStructureCode().isBlank()
+                ? g.getStructureCode().trim().toUpperCase(Locale.ROOT)
+                : null;
+        String structLabel = structCode != null
+                ? referentielRepository.findByListCodeAndCodeIgnoreCase(PretReferentielInitializer.LIST_STRUCTURE_METIER, structCode)
+                        .map(ma.gov.finances.fos.backendprestation.pret.model.PretReferentiel::getLabel)
+                        .orElse(structCode)
+                : null;
+
+        List<String> roleCodes = roles.stream().map(PretRole::getCode).toList();
+        List<String> permList = new ArrayList<>(perms);
+        boolean canBatchDaf = computeCanSendToDaf(g.getProfil(), roleCodes, permList, g.getNiveauIntervention());
+
         return new MyAccessResponse(
                 g.getId(),
                 g.getUsername(),
                 fullName.isEmpty() ? g.getUsername() : fullName,
                 g.getProfil(),
-                roles.stream().map(PretRole::getCode).toList(),
+                roleCodes,
                 roles.stream().map(PretRole::getName).toList(),
-                new ArrayList<>(perms)
+                permList,
+                structCode,
+                structLabel,
+                g.getNiveauIntervention(),
+                canBatchDaf
         );
+    }
+
+    public boolean isAdmin(MyAccessResponse access) {
+        if (access == null) return false;
+        if (access.profil() == Profil.ADMIN) return true;
+        return access.roleCodes() != null && access.roleCodes().stream().anyMatch(c -> "ADMIN".equalsIgnoreCase(c));
+    }
+
+    /**
+     * Retourne true si l'utilisateur dispose d'un périmètre global sur toutes les structures
+     * (Administrateur, ou profil DAF sans structure métier restrictive).
+     */
+    public boolean isGlobalStructureScope(MyAccessResponse access) {
+        if (access == null) return false;
+        if (isAdmin(access)) return true;
+        boolean hasExplicitStructure = access.structureCode() != null && !access.structureCode().isBlank();
+        if (hasExplicitStructure) return false;
+        boolean isDaf = access.profil() == Profil.DAF
+                || (access.roleCodes() != null && access.roleCodes().stream().anyMatch(c -> "DAF".equalsIgnoreCase(c)));
+        return isDaf;
+    }
+
+    /**
+     * Vérifie si l'utilisateur est autorisé à accéder à une ressource rattachée à targetStructureCode.
+     */
+    public boolean canAccessStructure(MyAccessResponse access, String targetStructureCode) {
+        if (access == null) return false;
+        if (isGlobalStructureScope(access)) return true;
+        String userStruct = access.structureCode() != null ? access.structureCode().trim() : "";
+        String targetStruct = targetStructureCode != null ? targetStructureCode.trim() : "";
+        if (!userStruct.isEmpty()) {
+            return !targetStruct.isEmpty() && userStruct.equalsIgnoreCase(targetStruct);
+        }
+        // Utilisateur métier sans structure rattachée : ne peut jamais accéder aux prestations rattachées à une structure
+        return targetStruct.isEmpty();
+    }
+
+    public void assertCanAccessStructure(MyAccessResponse access, String targetStructureCode, String resourceLabel) {
+        if (!canAccessStructure(access, targetStructureCode)) {
+            throw new PretApiException(
+                    HttpStatus.FORBIDDEN,
+                    "FORBIDDEN_STRUCTURE",
+                    "Accès refusé : " + resourceLabel + " ne relève pas de votre structure métier."
+            );
+        }
+    }
+
+    public boolean canSendToDaf(MyAccessResponse access) {
+        if (access == null) return false;
+        return computeCanSendToDaf(access.profil(), access.roleCodes(), access.permissions(), access.niveauIntervention());
+    }
+
+    private static boolean computeCanSendToDaf(
+            Profil profil,
+            List<String> roleCodes,
+            List<String> permissions,
+            Integer niveauIntervention
+    ) {
+        if (profil == Profil.ADMIN) return true;
+        if (roleCodes != null && roleCodes.stream().anyMatch(c -> "ADMIN".equalsIgnoreCase(c))) return true;
+        List<String> perms = permissions != null ? permissions : List.of();
+        if (niveauIntervention != null) {
+            if (niveauIntervention < 2) {
+                return false;
+            }
+            return perms.contains("business:send_daf") || perms.contains("business:approve");
+        }
+        return perms.contains("business:send_daf");
     }
 
     public void requirePermission(Authentication auth, String permissionCode) {

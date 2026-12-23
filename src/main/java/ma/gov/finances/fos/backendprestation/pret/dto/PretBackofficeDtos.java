@@ -22,6 +22,13 @@ public final class PretBackofficeDtos {
             String descAr
     ) {}
 
+    public record QuotaAugmentationEntry(
+            String previousValue,
+            String addedAmount,
+            String newTotal,
+            String createdAt
+    ) {}
+
     public record RangeItem(
             Long id,
             String label,
@@ -41,8 +48,23 @@ public final class PretBackofficeDtos {
             Integer allocatedPlaces,
             String allocatedBudget,
             String previousAllocatedBudget,
-            String allocatedBudgetAugmentation
-    ) {}
+            String allocatedBudgetAugmentation,
+            List<QuotaAugmentationEntry> allocatedBudgetAugmentations,
+            List<QuotaAugmentationEntry> allocatedPlacesAugmentations
+    ) {
+        public RangeItem(
+                Long id, String label, String labelAr, Integer minGrade, Integer maxGrade,
+                String minAmount, String maxAmount, String stepAmount, Integer maxYears,
+                Integer displayOrder, Integer maxMonths, String benefitKind, String beneficiaryType,
+                String calculationMode, String percentageRate, Integer allocatedPlaces,
+                String allocatedBudget, String previousAllocatedBudget, String allocatedBudgetAugmentation
+        ) {
+            this(id, label, labelAr, minGrade, maxGrade, minAmount, maxAmount, stepAmount, maxYears,
+                    displayOrder, maxMonths, benefitKind, beneficiaryType, calculationMode, percentageRate,
+                    allocatedPlaces, allocatedBudget, previousAllocatedBudget, allocatedBudgetAugmentation,
+                    null, null);
+        }
+    }
 
     public record RepaymentItem(
             Long id,
@@ -256,8 +278,28 @@ public final class PretBackofficeDtos {
             String previousBudget,
             String budgetAugmentation,
             Integer primeFirstDueShift,
-            String notaryRibPhase
-    ) {}
+            String notaryRibPhase,
+            List<QuotaAugmentationEntry> budgetAugmentations,
+            List<QuotaAugmentationEntry> placesAugmentations
+    ) {
+        public ParametricConfigDto(
+                String campaignTitle, String campaignTitleAr, LocalDate startDate, String startTime,
+                LocalDate endDate, String endTime, String description, String descriptionAr,
+                String annualRate, String budget, boolean allowWithdrawal, List<String> withdrawalStatuses,
+                List<AdvantageItem> advantages, List<RangeItem> amountRanges, List<RepaymentItem> repaymentOptions,
+                List<ChargeItem> charges, List<CustomParamItem> customParameters, List<RuleItem> eligibilityRules,
+                List<DocumentItem> requiredDocuments, List<WizardStepItem> frontSteps, List<WorkflowStepItem> workflowSteps,
+                String nature, Integer maxPlaces, String budgetPret, String budgetDon, Integer placesPret,
+                Integer placesDon, String processingMode, Boolean sharedQuota, String quotaMode,
+                String previousBudget, String budgetAugmentation, Integer primeFirstDueShift, String notaryRibPhase
+        ) {
+            this(campaignTitle, campaignTitleAr, startDate, startTime, endDate, endTime, description, descriptionAr,
+                    annualRate, budget, allowWithdrawal, withdrawalStatuses, advantages, amountRanges, repaymentOptions,
+                    charges, customParameters, eligibilityRules, requiredDocuments, frontSteps, workflowSteps,
+                    nature, maxPlaces, budgetPret, budgetDon, placesPret, placesDon, processingMode, sharedQuota,
+                    quotaMode, previousBudget, budgetAugmentation, primeFirstDueShift, notaryRibPhase, null, null);
+        }
+    }
 
     // ===== TYPE PRESTATION (STANDALONE TEMPLATE BLUEPRINT) =====
     public record TypePrestationResponse(
@@ -323,7 +365,9 @@ public final class PretBackofficeDtos {
             LocalDateTime createdAtUtc,
             List<VersionSummaryResponse> versions,
             long demandesCount,
-            boolean deletable
+            boolean deletable,
+            String structureCode,
+            String structureLabel
     ) {}
 
     public record SavePrestationRequest(
@@ -340,7 +384,8 @@ public final class PretBackofficeDtos {
             @Size(max = 80) String badge,
             @Size(max = 80) String badgeAr,
             Integer displayOrder,
-            boolean active
+            boolean active,
+            @Size(max = 60) String structureCode
     ) {}
 
     public record CreateVersionRequest(
@@ -415,7 +460,11 @@ public final class PretBackofficeDtos {
             Profil profil,
             List<String> roleCodes,
             List<String> roleNames,
-            List<String> permissions
+            List<String> permissions,
+            String structureCode,
+            String structureLabel,
+            Integer niveauIntervention,
+            boolean canBatchSendToDaf
     ) {}
 
     // ===== UTILISATEURS (BACK-OFFICE GESTIONNAIRES) =====
@@ -433,7 +482,10 @@ public final class PretBackofficeDtos {
             LocalDateTime dateCreation,
             LocalDateTime derniereConnexion,
             List<Long> roleIds,
-            List<String> roleNames
+            List<String> roleNames,
+            String structureCode,
+            String structureLabel,
+            Integer niveauIntervention
     ) {}
 
     public record CreatePretUserRequest(
@@ -444,7 +496,9 @@ public final class PretBackofficeDtos {
             @NotBlank @Size(min = 6, max = 120) String password,
             @Email @Size(max = 180) String email,
             @NotNull Profil profil,
-            List<Long> roleIds
+            List<Long> roleIds,
+            @Size(max = 60) String structureCode,
+            Integer niveauIntervention
     ) {}
 
     public record UpdatePretUserRequest(
@@ -452,7 +506,9 @@ public final class PretBackofficeDtos {
             @NotBlank @Size(max = 100) String prenom,
             @Email @Size(max = 180) String email,
             @NotNull Profil profil,
-            List<Long> roleIds
+            List<Long> roleIds,
+            @Size(max = 60) String structureCode,
+            Integer niveauIntervention
     ) {}
 
     public record ResetPretUserPasswordRequest(
@@ -487,7 +543,8 @@ public final class PretBackofficeDtos {
             List<ReferentielItemResponse> chargeTypes,
             List<ReferentielItemResponse> frontStepTypes,
             List<ReferentielItemResponse> workflowRoles,
-            List<ReferentielItemResponse> rejectionReasons
+            List<ReferentielItemResponse> rejectionReasons,
+            List<ReferentielItemResponse> structuresMetier
     ) {}
 
     public record SaveReferentielRequest(

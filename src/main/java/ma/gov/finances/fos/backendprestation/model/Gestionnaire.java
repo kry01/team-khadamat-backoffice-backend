@@ -35,6 +35,13 @@ public class Gestionnaire {
 
     private String email;
 
+    @Column(name = "structure_code", length = 60)
+    private String structureCode;
+
+    /** Niveau d'intervention pour les gestionnaires métier (1 = Instruction / validation individuelle, 2 = Supervision / transmission DAF). */
+    @Column(name = "niveau_intervention")
+    private Integer niveauIntervention;
+
     private boolean actif = true;
 
     private LocalDateTime derniereConnexion;

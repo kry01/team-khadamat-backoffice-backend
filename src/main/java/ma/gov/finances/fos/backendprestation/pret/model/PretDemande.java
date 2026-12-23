@@ -17,7 +17,11 @@ import java.time.ZoneOffset;
 
 @Entity
 @Data
-@Table(name = "pret_demande", schema = "dbo")
+@Table(
+        name = "pret_demande",
+        schema = "dbo",
+        indexes = @Index(name = "idx_pret_demande_matricule", columnList = "matricule")
+)
 public class PretDemande {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -33,6 +37,9 @@ public class PretDemande {
     @Column(name = "adherent_id", nullable = false)
     private Long memberId;
 
+    @Column(name = "matricule")
+    private Integer matricule;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "adherent_id", insertable = false, updatable = false,
             foreignKey = @ForeignKey(name = "fk_pret_demande_adherent"))
@@ -43,6 +50,9 @@ public class PretDemande {
 
     @Column(name = "version_id", nullable = false)
     private Long versionId;
+
+    @Column(name = "plage_id")
+    private Long rangeId;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "version_id", insertable = false, updatable = false,
