@@ -49,6 +49,18 @@ public class PretRoleService {
 
     @Transactional
     public void seedDefaultRbac() {
+        List<String> allRequestBlockCodes = List.of(
+                "request:view:financial",
+                "request:view:member",
+                "request:view:notary",
+                "request:view:custom_fields",
+                "request:view:documents",
+                "request:view:amortization",
+                "request:view:eligibility",
+                "request:view:history"
+        );
+        boolean newlySeededBlockPerms = permissionRepository.findByCode("request:view:financial").isEmpty();
+
         List<Object[]> defaultPermissions = List.of(
                 new Object[]{"dashboard:read", "Consulter la vue d’ensemble", "Espace de travail", 1},
                 new Object[]{"requests:read", "Consulter les demandes de prêt & don", "Traitement métier", 2},
@@ -67,7 +79,15 @@ public class PretRoleService {
                 new Object[]{"users:write", "Créer, modifier et activer/désactiver les utilisateurs", "Administration", 15},
                 new Object[]{"users:roles:write", "Attribuer des rôles aux utilisateurs", "Administration", 16},
                 new Object[]{"roles:read", "Consulter les rôles et habilitations", "Administration", 17},
-                new Object[]{"roles:write", "Créer et modifier les rôles et leurs permissions", "Administration", 18}
+                new Object[]{"roles:write", "Créer et modifier les rôles et leurs permissions", "Administration", 18},
+                new Object[]{"request:view:financial", "Synthèse financière", "Blocs visibles — Demande", 19},
+                new Object[]{"request:view:member", "Adhérent & Coordonnées", "Blocs visibles — Demande", 20},
+                new Object[]{"request:view:notary", "Coordonnées & RIB du notaire", "Blocs visibles — Demande", 21},
+                new Object[]{"request:view:custom_fields", "Informations saisies par l’adhérent", "Blocs visibles — Demande", 22},
+                new Object[]{"request:view:documents", "Pièces justificatives", "Blocs visibles — Demande", 23},
+                new Object[]{"request:view:amortization", "Contrat & Tableau d’amortissement", "Blocs visibles — Demande", 24},
+                new Object[]{"request:view:eligibility", "Contrôles d’éligibilité", "Blocs visibles — Demande", 25},
+                new Object[]{"request:view:history", "Historique du workflow", "Blocs visibles — Demande", 26}
         );
 
         Map<String, PretPermission> permMap = new LinkedHashMap<>();
@@ -105,7 +125,10 @@ public class PretRoleService {
             );
             grantByCodes(metier.getId(), permMap, List.of(
                     "dashboard:read", "requests:read", "requests:review", "requests:rescan",
-                    "business:approve", "members:read", "members:write"
+                    "business:approve", "members:read", "members:write",
+                    "request:view:financial", "request:view:member", "request:view:notary",
+                    "request:view:custom_fields", "request:view:documents",
+                    "request:view:amortization", "request:view:eligibility", "request:view:history"
             ));
         }
 
@@ -119,7 +142,10 @@ public class PretRoleService {
             );
             grantByCodes(daf.getId(), permMap, List.of(
                     "dashboard:read", "requests:read", "finance:read", "finance:approve",
-                    "cmr:write", "transfers:write"
+                    "cmr:write", "transfers:write",
+                    "request:view:financial", "request:view:member", "request:view:notary",
+                    "request:view:custom_fields", "request:view:documents",
+                    "request:view:amortization", "request:view:eligibility", "request:view:history"
             ));
         }
 
@@ -132,8 +158,26 @@ public class PretRoleService {
                     false
             );
             grantByCodes(consult.getId(), permMap, List.of(
-                    "dashboard:read", "requests:read"
+                    "dashboard:read", "requests:read",
+                    "request:view:financial", "request:view:member", "request:view:notary",
+                    "request:view:custom_fields", "request:view:documents",
+                    "request:view:amortization", "request:view:eligibility", "request:view:history"
             ));
+        }
+
+        // One-time non-breaking backfill: existing non-admin roles with requests:read start with all 8 blocks visible
+        if (newlySeededBlockPerms) {
+            PretPermission requestsReadPerm = permMap.get("requests:read");
+            if (requestsReadPerm != null) {
+                for (PretRole existingRole : roleRepository.findAllByOrderByIdAsc()) {
+                    if (existingRole.isPermissionsLocked()) continue;
+                    boolean hasRequestsRead = rolePermissionRepository.findByRoleId(existingRole.getId()).stream()
+                            .anyMatch(rp -> requestsReadPerm.getId().equals(rp.getPermissionId()));
+                    if (hasRequestsRead) {
+                        grantByCodes(existingRole.getId(), permMap, allRequestBlockCodes);
+                    }
+                }
+            }
         }
 
         // Ensure every existing Gestionnaire without assigned roles gets their default role

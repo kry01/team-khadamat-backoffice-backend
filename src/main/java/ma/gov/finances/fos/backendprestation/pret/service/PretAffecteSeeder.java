@@ -559,7 +559,7 @@ public class PretAffecteSeeder implements ApplicationRunner {
                 ),
                 new WorkflowStepItem(
                         null, "CONFIRMATION_EN_COURS", "Confirmation en cours", "En cours de traitement", "قيد المعالجة",
-                        "Votre demande est en cours de confirmation auprès de la CMR (retraités).",
+                        "Votre demande est en cours de confirmation auprès de la CMR",
                         "طلبكم قيد التأكيد لدى الصندوق المغربي للتقاعد.",
                         5, "CMR", "WAIT", 10, "RETIRED", "neutral", false, false,
                         List.of(
