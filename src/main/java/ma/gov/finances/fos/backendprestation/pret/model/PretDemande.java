@@ -61,6 +61,10 @@ public class PretDemande {
     @Column(name = "echelle_snapshot")
     private Integer gradeSnapshot;
 
+    @Nationalized
+    @Column(name = "adherent_snapshot_json", columnDefinition = "NVARCHAR(MAX)")
+    private String memberSnapshotJson;
+
     @Column(name = "montant_demande", precision = 18, scale = 2)
     private BigDecimal requestedAmount;
 

@@ -833,6 +833,149 @@ public class PretDemandeBackofficeService {
         }
     }
 
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> exportDemandes(String search, String status) {
+        List<PretDemande> all = demandeRepo.findAllByOrderByIdDesc();
+        String q = search != null ? search.trim().toLowerCase(Locale.ROOT) : "";
+        String stFilter = status != null && !"all".equalsIgnoreCase(status) ? status.trim().toUpperCase(Locale.ROOT) : "";
+
+        Map<Long, PretPrestationVersion> versions = versionRepo.findAll().stream()
+                .collect(Collectors.toMap(PretPrestationVersion::getId, v -> v));
+        Map<Long, PretPrestation> prestations = prestationRepo.findAll().stream()
+                .collect(Collectors.toMap(PretPrestation::getId, p -> p));
+        Map<Long, Adherent> adherents = adherentRepo.findAll().stream()
+                .collect(Collectors.toMap(Adherent::getId, a -> a));
+        Map<Long, PretContrat> contratsByDemande = contratRepo.findAll().stream()
+                .filter(c -> c.getRequestId() != null)
+                .collect(Collectors.toMap(PretContrat::getRequestId, c -> c, (a, b) -> b));
+
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (PretDemande d : all) {
+            if (!stFilter.isEmpty() && !stFilter.equalsIgnoreCase(d.getStatus())) {
+                continue;
+            }
+            PretPrestationVersion ver = versions.get(d.getVersionId());
+            PretPrestation pres = ver != null ? prestations.get(ver.getPrestationId()) : null;
+            Adherent adh = adherents.get(d.getMemberId());
+            BoDemandeListItem item = toListItem(d, ver, pres, adh);
+
+            if (!q.isEmpty()) {
+                boolean matches = contains(item.dossierNumber(), q)
+                        || contains(item.memberName(), q)
+                        || contains(item.memberMatricule() != null ? String.valueOf(item.memberMatricule()) : null, q)
+                        || contains(item.prestationLabel(), q)
+                        || contains(item.prestationCode(), q);
+                if (!matches) continue;
+            }
+
+            Map<String, Object> snap = readObjectMap(d.getMemberSnapshotJson());
+            PretContrat contrat = contratsByDemande.get(d.getId());
+            Map<String, String> customParams = readStringMap(d.getCustomParametersJson());
+            List<PretDemandeDocument> docs = demandeDocRepo.findByRequestIdOrderByIdAsc(d.getId());
+            String docSummary = docs.stream()
+                    .map(doc -> {
+                        List<PretDocumentVersion> vers = docVersionRepo.findByRequestDocumentIdOrderByVersionNumberDesc(doc.getId());
+                        String fname = "";
+                        if (!vers.isEmpty() && vers.get(0).getFileId() != null) {
+                            fname = fileRepo.findById(vers.get(0).getFileId())
+                                    .map(PretFichierStocke::getOriginalName)
+                                    .orElse("");
+                        }
+                        return fname.isEmpty() ? doc.getNature() : doc.getNature() + " (" + fname + ")";
+                    })
+                    .collect(Collectors.joining(" ; "));
+
+            String customParamsSummary = customParams.entrySet().stream()
+                    .filter(e -> !isBlank(e.getValue()))
+                    .map(e -> e.getKey() + " : " + e.getValue())
+                    .collect(Collectors.joining(" ; "));
+
+            Map<String, Object> row = new LinkedHashMap<>();
+            // 1. Dossier & Workflow
+            row.put("N° Dossier", item.dossierNumber());
+            row.put("Prestation", item.prestationLabel());
+            row.put("Code Prestation", item.prestationCode());
+            row.put("Campagne", item.campaignTitle() != null ? item.campaignTitle() : "");
+            row.put("Nature", ver != null && ver.getNature() != null ? ver.getNature() : "");
+            row.put("Statut Back-Office", item.backofficeLabel());
+            row.put("Statut Adhérent", item.frontofficeLabel());
+            row.put("Date création", d.getCreatedDate() != null ? d.getCreatedDate().toString() : "");
+            row.put("Date soumission", d.getSubmittedDate() != null ? d.getSubmittedDate().toString() : "");
+            row.put("Date désistement", d.getWithdrawnDate() != null ? d.getWithdrawnDate().toString() : "");
+            row.put("Dernier message", d.getLastMessage() != null ? d.getLastMessage() : "");
+            row.put("N° Contrat", contrat != null && contrat.getContractNumber() != null ? contrat.getContractNumber() : "");
+            row.put("Statut Contrat", contrat != null && contrat.getStatus() != null ? contrat.getStatus() : "");
+
+            // 2. Données financières
+            row.put("Montant demandé (DH)", d.getRequestedAmount() != null ? d.getRequestedAmount() : "");
+            row.put("Net à virer (DH)", d.getNetDisbursed() != null ? d.getNetDisbursed() : "");
+            row.put("Montant échéance (DH)", d.getInstalmentAmount() != null ? d.getInstalmentAmount() : "");
+            row.put("Nombre d'échéances", d.getInstalments() != null ? d.getInstalments() : "");
+            row.put("Durée (ans)", d.getDurationYears() != null ? d.getDurationYears() : "");
+            row.put("Mode de remboursement", d.getRepaymentMode() != null ? d.getRepaymentMode() : "");
+            row.put("Frais de dossier (DH)", d.getProcessingFee() != null ? d.getProcessingFee() : 0);
+            row.put("Assurance (DH)", d.getInsuranceAmount() != null ? d.getInsuranceAmount() : 0);
+            row.put("Date début", d.getStartDate() != null ? d.getStartDate().toString() : "");
+            row.put("Date fin", d.getEndDate() != null ? d.getEndDate().toString() : "");
+
+            // 3. Adhérent (snapshot au moment de la création de la demande, avec fallback)
+            row.put("Matricule (PPR)", snapVal(snap, "matricule", adh != null ? adh.getMatricule() : ""));
+            row.put("Nom (à la demande)", snapVal(snap, "nom", adh != null ? adh.getNom_adherent() : ""));
+            row.put("Prénom (à la demande)", snapVal(snap, "prenom", adh != null ? adh.getPrenom_adherent() : ""));
+            row.put("Nom complet (à la demande)", snapVal(snap, "nomComplet", item.memberName()));
+            row.put("CIN (à la demande)", snapVal(snap, "cin", adh != null ? adh.getCin() : ""));
+            row.put("Statut adhérent (à la demande)", snapVal(snap, "statutAdministratif",
+                    adh != null && adh.getDate_retraite() != null ? "Retraité" : "Actif"));
+            row.put("Échelle (à la demande)", snapVal(snap, "echelle",
+                    d.getGradeSnapshot() != null ? d.getGradeSnapshot() : (adh != null ? adh.getEchelle() : "")));
+            row.put("Échelon (à la demande)", snapVal(snap, "echelon", adh != null ? adh.getEchelon() : ""));
+            row.put("RIB (capture dossier)", snapVal(snap, "rib",
+                    !isBlank(d.getRibSnapshot()) ? d.getRibSnapshot() : (adh != null ? adh.getRib() : "")));
+            row.put("E-mail (à la demande)", snapVal(snap, "email", adh != null ? adh.getEmail() : ""));
+            row.put("Téléphone GSM (à la demande)", snapVal(snap, "gsm", adh != null ? adh.getGsm() : ""));
+            row.put("Adresse (à la demande)", snapVal(snap, "adresse", adh != null ? adh.getAdresse() : ""));
+            row.put("Direction (à la demande)", snapVal(snap, "direction", adh != null ? adh.getDirection() : ""));
+            row.put("Service (à la demande)", snapVal(snap, "service", adh != null ? adh.getService() : ""));
+            row.put("Fonction (à la demande)", snapVal(snap, "fonction", adh != null ? adh.getFonction() : ""));
+            row.put("Situation familiale (à la demande)", snapVal(snap, "situationFamille", adh != null ? adh.getSituation_famille() : ""));
+            row.put("Date de naissance", snapVal(snap, "dateNaissance", adh != null && adh.getDate_naissance() != null ? adh.getDate_naissance().toString() : ""));
+            row.put("Date de recrutement", snapVal(snap, "dateRecrutement", adh != null && adh.getDate_recrutement() != null ? adh.getDate_recrutement().toString() : ""));
+            row.put("Date de retraite", snapVal(snap, "dateRetraite", adh != null && adh.getDate_retraite() != null ? adh.getDate_retraite().toString() : ""));
+            row.put("Quotité cessible (à la demande)", snapVal(snap, "quotiteCessible", ""));
+
+            // 4. Motif, Notaire, Pièces & Paramètres saisis
+            row.put("Motif / Objet", d.getPurpose() != null ? d.getPurpose() : "");
+            row.put("Notaire — Nom", d.getNotarySurname() != null ? d.getNotarySurname() : "");
+            row.put("Notaire — Prénom", d.getNotaryGivenName() != null ? d.getNotaryGivenName() : "");
+            row.put("Notaire — Téléphone", d.getNotaryPhone() != null ? d.getNotaryPhone() : "");
+            row.put("Notaire — E-mail", d.getNotaryEmail() != null ? d.getNotaryEmail() : "");
+            row.put("Notaire — Adresse", d.getNotaryAddress() != null ? d.getNotaryAddress() : "");
+            row.put("Notaire — RIB", d.getNotaryRib() != null ? d.getNotaryRib() : "");
+            row.put("Pièces justificatives", docSummary);
+            row.put("Paramètres saisis", customParamsSummary);
+
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    private Map<String, Object> readObjectMap(String json) {
+        if (isBlank(json)) return Map.of();
+        try {
+            Map<String, Object> m = mapper.readValue(json, new TypeReference<>() {});
+            return m != null ? m : Map.of();
+        } catch (Exception e) {
+            return Map.of();
+        }
+    }
+
+    private static Object snapVal(Map<String, Object> snap, String key, Object fallback) {
+        if (snap != null && snap.containsKey(key) && snap.get(key) != null && !String.valueOf(snap.get(key)).isBlank()) {
+            return snap.get(key);
+        }
+        return fallback != null ? fallback : "";
+    }
+
     private Map<String, String> readStringMap(String json) {
         if (isBlank(json)) return Map.of();
         try {

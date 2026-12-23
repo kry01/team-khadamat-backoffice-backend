@@ -14,6 +14,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/pret/backoffice/demandes")
@@ -39,6 +40,17 @@ public class PretDemandeBackofficeController {
     ) {
         roleService.requirePermission(auth, "requests:read");
         return ResponseEntity.ok(service.listDemandes(q, status));
+    }
+
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/export")
+    public ResponseEntity<List<Map<String, Object>>> export(
+            Authentication auth,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String status
+    ) {
+        roleService.requirePermission(auth, "requests:read");
+        return ResponseEntity.ok(service.exportDemandes(q, status));
     }
 
     @PreAuthorize("isAuthenticated()")
