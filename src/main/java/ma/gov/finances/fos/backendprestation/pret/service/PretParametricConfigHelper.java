@@ -378,16 +378,26 @@ public class PretParametricConfigHelper {
         if (!preserveCampaignTitle) {
             pv.setCampaignTitleAr(clean(cfg.campaignTitleAr()));
         }
+        if (cfg.startTime() != null && cfg.startDate() == null) {
+            throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_DATE_RANGE",
+                    "Veuillez renseigner la date d’ouverture pour pouvoir définir une heure d’ouverture.");
+        }
+        if (cfg.endTime() != null && cfg.endDate() == null) {
+            throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_DATE_RANGE",
+                    "Veuillez renseigner la date de clôture pour pouvoir définir une heure de clôture.");
+        }
         if (cfg.startDate() != null && cfg.endDate() != null) {
             if (cfg.endDate().isBefore(cfg.startDate())) {
                 throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_DATE_RANGE",
                         "La date de clôture doit être postérieure ou égale à la date d’ouverture.");
             }
-            if (cfg.endDate().isEqual(cfg.startDate())
-                    && cfg.startTime() != null && cfg.endTime() != null
-                    && cfg.endTime().compareTo(cfg.startTime()) <= 0) {
-                throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_TIME_RANGE",
-                        "L’heure de clôture doit être postérieure à l’heure d’ouverture.");
+            if (cfg.endDate().isEqual(cfg.startDate())) {
+                String effStart = cfg.startTime() != null ? cfg.startTime() : "00:00";
+                String effEnd = cfg.endTime() != null ? cfg.endTime() : "23:59";
+                if (effEnd.compareTo(effStart) <= 0) {
+                    throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_TIME_RANGE",
+                            "L’heure de clôture doit être strictement postérieure à l’heure d’ouverture.");
+                }
             }
         }
         pv.setStartDate(cfg.startDate());
@@ -844,10 +854,11 @@ public class PretParametricConfigHelper {
         if (raw == null) return null;
         String t = raw.trim();
         if (t.isEmpty()) return null;
-        if (t.length() >= 5 && t.matches("^\\d{2}:\\d{2}(:\\d{2})?$")) {
+        if (t.matches("^([01]\\d|2[0-3]):[0-5]\\d(:[0-5]\\d)?$")) {
             return t.substring(0, 5);
         }
-        return null;
+        throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_TIME_FORMAT",
+                "Format d’heure invalide (format 24h attendu : HH:mm).");
     }
 
     private <T> List<T> readJsonList(String json, TypeReference<List<T>> typeRef) {

@@ -285,6 +285,21 @@ public class PretPrestationService {
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "VERSION_NOT_FOUND", "Version de prestation introuvable."));
 
         if ("PUBLIEE".equals(normalized)) {
+            if (pv.getEndDate() != null) {
+                java.time.LocalTime closeTime = java.time.LocalTime.of(23, 59, 59);
+                if (pv.getEndTime() != null && !pv.getEndTime().isBlank()) {
+                    try {
+                        closeTime = java.time.LocalTime.parse(pv.getEndTime().trim().substring(0, 5));
+                    } catch (Exception ignored) {
+                    }
+                }
+                java.time.LocalDateTime closeAt = java.time.LocalDateTime.of(pv.getEndDate(), closeTime);
+                java.time.LocalDateTime nowCasa = java.time.LocalDateTime.now(java.time.ZoneId.of("Africa/Casablanca"));
+                if (!nowCasa.isBefore(closeAt)) {
+                    throw new PretApiException(HttpStatus.BAD_REQUEST, "CAMPAIGN_ALREADY_CLOSED",
+                            "Impossible de publier cette version : la date et l’heure de clôture sont déjà dépassées.");
+                }
+            }
             List<PretPrestationVersion> siblings = versionRepository.findByPrestationIdOrderByIdDesc(pv.getPrestationId());
             for (PretPrestationVersion sibling : siblings) {
                 if (!sibling.getId().equals(versionId) && "PUBLIEE".equalsIgnoreCase(sibling.getStatus())) {
