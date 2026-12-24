@@ -393,8 +393,20 @@ public class PretPrestationService {
         entity.setDisplayOrder(request.displayOrder() != null && request.displayOrder() > 0 ? request.displayOrder() : 1);
         entity.setActive(request.active());
 
-        if (access != null && !roleService.isGlobalStructureScope(access) && access.structureCode() != null && !access.structureCode().isBlank()) {
-            entity.setStructureCode(access.structureCode().trim().toUpperCase(Locale.ROOT));
+        if (access != null && !roleService.isGlobalStructureScope(access)) {
+            List<String> allowed = access.allowedStructureCodes() != null ? access.allowedStructureCodes() : List.of();
+            String requestedSc = blankToNull(request.structureCode());
+            if (allowed.size() == 1) {
+                entity.setStructureCode(allowed.get(0));
+            } else if (allowed.size() > 1) {
+                if (requestedSc != null && allowed.stream().anyMatch(c -> c.equalsIgnoreCase(requestedSc))) {
+                    entity.setStructureCode(requestedSc.toUpperCase(Locale.ROOT));
+                } else {
+                    entity.setStructureCode(allowed.get(0));
+                }
+            } else {
+                entity.setStructureCode(null);
+            }
         } else {
             String sc = blankToNull(request.structureCode());
             entity.setStructureCode(sc != null ? sc.toUpperCase(Locale.ROOT) : null);

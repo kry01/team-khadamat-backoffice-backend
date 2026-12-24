@@ -434,19 +434,26 @@ public final class PretBackofficeDtos {
             boolean permissionsLocked,
             boolean active,
             long assignedUsersCount,
-            List<String> permissions
+            List<String> permissions,
+            Long parentRoleId,
+            String parentRoleName,
+            String structureCode,
+            String structureLabel
     ) {}
 
     public record CreateRoleRequest(
             @NotBlank @Size(min = 2, max = 50) String code,
             @NotBlank @Size(max = 120) String name,
             @Size(max = 500) String description,
-            List<String> permissions
+            List<String> permissions,
+            Long parentRoleId,
+            @Size(max = 60) String structureCode
     ) {}
 
     public record UpdateRoleRequest(
             @NotBlank @Size(max = 120) String name,
-            @Size(max = 500) String description
+            @Size(max = 500) String description,
+            @Size(max = 60) String structureCode
     ) {}
 
     public record SaveRolePermissionsRequest(
@@ -464,7 +471,10 @@ public final class PretBackofficeDtos {
             String structureCode,
             String structureLabel,
             Integer niveauIntervention,
-            boolean canBatchSendToDaf
+            boolean canBatchSendToDaf,
+            List<String> allowedStructureCodes,
+            List<String> allowedStructureLabels,
+            boolean globalStructureScope
     ) {}
 
     // ===== UTILISATEURS (BACK-OFFICE GESTIONNAIRES) =====
@@ -554,13 +564,15 @@ public final class PretBackofficeDtos {
             @NotBlank @Size(max = 220) String label,
             @Size(max = 220) String labelAr,
             Integer displayOrder,
-            Boolean active
+            Boolean active,
+            List<Long> prestationIds
     ) {}
 
     public record UpdateReferentielRequest(
             @NotBlank @Size(max = 220) String label,
             @Size(max = 220) String labelAr,
             Integer displayOrder,
-            Boolean active
+            Boolean active,
+            List<Long> prestationIds
     ) {}
 }

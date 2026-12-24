@@ -327,7 +327,7 @@ public class PretDemandeBackofficeService {
 
     private boolean canManageNotaryRib(MyAccessResponse access) {
         if (access == null) return false;
-        if (access.profil() == Profil.ADMIN) return true;
+        if (roleService.isAdmin(access)) return true;
         List<String> perms = access.permissions() != null ? access.permissions() : List.of();
         return perms.contains("business:approve") || perms.contains("business:review") || perms.contains("requests:review");
     }
@@ -1146,7 +1146,7 @@ public class PretDemandeBackofficeService {
 
     private boolean hasTransitionPermission(MyAccessResponse access, String required) {
         if (access == null) return false;
-        if (access.profil() == Profil.ADMIN) return true;
+        if (roleService.isAdmin(access)) return true;
         if (isBlank(required)) return true;
         List<String> perms = access.permissions() != null ? access.permissions() : List.of();
         if (perms.contains(required)) return true;

@@ -12,4 +12,5 @@ public interface PretRoleRepository extends JpaRepository<PretRole, Long> {
     List<PretRole> findAllByOrderByIdAsc();
     Optional<PretRole> findByCodeIgnoreCase(String code);
     boolean existsByCodeIgnoreCase(String code);
+    boolean existsByParentRoleId(Long parentRoleId);
 }

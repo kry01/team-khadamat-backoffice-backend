@@ -208,9 +208,13 @@ public class PretRoleService {
     public List<RoleResponse> listRoles() {
         Map<Long, String> permCodeById = permissionRepository.findAllByOrderByDisplayOrderAscIdAsc().stream()
                 .collect(Collectors.toMap(PretPermission::getId, PretPermission::getCode));
+        List<PretRole> all = roleRepository.findAllByOrderByIdAsc();
+        Map<Long, String> roleNameById = all.stream()
+                .collect(Collectors.toMap(PretRole::getId, PretRole::getName, (a, b) -> a));
+        Map<String, String> structureLabels = loadStructureLabels();
 
-        return roleRepository.findAllByOrderByIdAsc().stream()
-                .map(role -> toRoleResponse(role, permCodeById))
+        return all.stream()
+                .map(role -> toRoleResponse(role, permCodeById, roleNameById, structureLabels))
                 .toList();
     }
 
@@ -224,10 +228,23 @@ public class PretRoleService {
             throw new PretApiException(HttpStatus.CONFLICT, "DUPLICATE_ROLE_CODE", "Un rôle avec le code '" + normalizedCode + "' existe déjà.");
         }
 
+        PretRole parentRole = null;
+        if (request.parentRoleId() != null) {
+            parentRole = roleRepository.findById(request.parentRoleId())
+                    .orElseThrow(() -> new PretApiException(HttpStatus.BAD_REQUEST, "PARENT_ROLE_NOT_FOUND",
+                            "Le rôle parent sélectionné est introuvable."));
+            if (parentRole.getParentRoleId() != null) {
+                throw new PretApiException(HttpStatus.BAD_REQUEST, "NESTED_SUBROLE_FORBIDDEN",
+                        "Un sous-rôle doit être créé directement sous un rôle principal.");
+            }
+        }
+
         PretRole role = new PretRole();
         role.setCode(normalizedCode);
         role.setName(request.name().trim());
         role.setDescription(blankToNull(request.description()));
+        role.setParentRoleId(parentRole != null ? parentRole.getId() : null);
+        role.setStructureCode(normalizeStructureCode(request.structureCode()));
         role.setSystemRole(false);
         role.setPermissionsLocked(false);
         role.setActive(true);
@@ -236,6 +253,12 @@ public class PretRoleService {
 
         if (request.permissions() != null && !request.permissions().isEmpty()) {
             replaceRolePermissionsByCodes(saved.getId(), request.permissions());
+        } else if (parentRole != null) {
+            List<Long> parentPermIds = rolePermissionRepository.findByRoleId(parentRole.getId()).stream()
+                    .map(PretRolePermission::getPermissionId)
+                    .distinct()
+                    .toList();
+            syncRolePermissionsExact(saved.getId(), parentPermIds);
         }
 
         return getRoleById(saved.getId());
@@ -248,6 +271,9 @@ public class PretRoleService {
 
         role.setName(request.name().trim());
         role.setDescription(blankToNull(request.description()));
+        if (!role.isPermissionsLocked()) {
+            role.setStructureCode(normalizeStructureCode(request.structureCode()));
+        }
         roleRepository.save(role);
         return getRoleById(id);
     }
@@ -273,6 +299,10 @@ public class PretRoleService {
         if (role.isSystemRole()) {
             throw new PretApiException(HttpStatus.BAD_REQUEST, "SYSTEM_ROLE", "Un rôle système ne peut pas être supprimé.");
         }
+        if (roleRepository.existsByParentRoleId(id)) {
+            throw new PretApiException(HttpStatus.CONFLICT, "ROLE_HAS_SUBROLES",
+                    "Ce rôle contient encore des sous-rôles. Supprimez d’abord ses sous-rôles.");
+        }
         if (userRoleRepository.existsByRoleId(id)) {
             throw new PretApiException(HttpStatus.CONFLICT, "ROLE_IN_USE", "Ce rôle est attribué à un ou plusieurs utilisateurs. Retirez-le d’abord des comptes concernés.");
         }
@@ -295,11 +325,12 @@ public class PretRoleService {
             roleRepository.findByCodeIgnoreCase(defaultRoleCodeForProfil(g.getProfil())).ifPresent(roles::add);
         }
 
-        boolean hasAdmin = g.getProfil() == Profil.ADMIN
-                || roles.stream().anyMatch(r -> "ADMIN".equalsIgnoreCase(r.getCode()));
+        boolean isSuperAdmin = (!links.isEmpty()
+                && roles.stream().anyMatch(r -> r.isPermissionsLocked() || "ADMIN".equalsIgnoreCase(r.getCode())))
+                || (links.isEmpty() && g.getProfil() == Profil.ADMIN);
 
         Set<String> perms = new LinkedHashSet<>();
-        if (hasAdmin) {
+        if (isSuperAdmin) {
             permissionRepository.findAllByOrderByDisplayOrderAscIdAsc()
                     .forEach(p -> perms.add(p.getCode()));
         } else if (!roles.isEmpty()) {
@@ -313,18 +344,54 @@ public class PretRoleService {
         }
 
         String fullName = ((g.getPrenom() != null ? g.getPrenom() : "") + " " + (g.getNom() != null ? g.getNom() : "")).trim();
-        String structCode = g.getStructureCode() != null && !g.getStructureCode().isBlank()
-                ? g.getStructureCode().trim().toUpperCase(Locale.ROOT)
-                : null;
-        String structLabel = structCode != null
-                ? referentielRepository.findByListCodeAndCodeIgnoreCase(PretReferentielInitializer.LIST_STRUCTURE_METIER, structCode)
-                        .map(ma.gov.finances.fos.backendprestation.pret.model.PretReferentiel::getLabel)
-                        .orElse(structCode)
-                : null;
+        Map<String, String> structureLabels = loadStructureLabels();
+
+        // Collect all structures granted via the user profile AND via any assigned role / sub-role
+        Set<String> allowedStructSet = new LinkedHashSet<>();
+        String userStruct = normalizeStructureCode(g.getStructureCode());
+        if (userStruct != null) {
+            allowedStructSet.add(userStruct);
+        }
+        for (PretRole r : roles) {
+            String rStruct = normalizeStructureCode(r.getStructureCode());
+            if (rStruct != null) {
+                allowedStructSet.add(rStruct);
+            }
+        }
+
+        // Determine if user has global (unrestricted) structure scope
+        boolean hasUnscopedTransversalRole = false;
+        if (!isSuperAdmin && allowedStructSet.isEmpty()) {
+            Map<Long, PretRole> allRolesById = roleRepository.findAllByOrderByIdAsc().stream()
+                    .collect(Collectors.toMap(PretRole::getId, r -> r, (a, b) -> a));
+            for (PretRole r : roles) {
+                String rootCode = r.getCode();
+                if (r.getParentRoleId() != null) {
+                    PretRole parent = allRolesById.get(r.getParentRoleId());
+                    if (parent != null) rootCode = parent.getCode();
+                }
+                if ("ADMIN".equalsIgnoreCase(rootCode) || "DAF".equalsIgnoreCase(rootCode)) {
+                    hasUnscopedTransversalRole = true;
+                    break;
+                }
+            }
+            if (!hasUnscopedTransversalRole && g.getProfil() == Profil.DAF) {
+                hasUnscopedTransversalRole = true;
+            }
+        }
+
+        boolean globalScope = isSuperAdmin || (allowedStructSet.isEmpty() && hasUnscopedTransversalRole);
+        List<String> allowedStructCodes = new ArrayList<>(allowedStructSet);
+        List<String> allowedStructLabels = allowedStructCodes.stream()
+                .map(c -> structureLabels.getOrDefault(c, c))
+                .toList();
+
+        String primaryStructCode = allowedStructCodes.isEmpty() ? null : allowedStructCodes.get(0);
+        String primaryStructLabel = allowedStructLabels.isEmpty() ? null : String.join(", ", allowedStructLabels);
 
         List<String> roleCodes = roles.stream().map(PretRole::getCode).toList();
         List<String> permList = new ArrayList<>(perms);
-        boolean canBatchDaf = computeCanSendToDaf(g.getProfil(), roleCodes, permList, g.getNiveauIntervention());
+        boolean canBatchDaf = computeCanSendToDaf(isSuperAdmin, permList, g.getNiveauIntervention());
 
         return new MyAccessResponse(
                 g.getId(),
@@ -334,31 +401,31 @@ public class PretRoleService {
                 roleCodes,
                 roles.stream().map(PretRole::getName).toList(),
                 permList,
-                structCode,
-                structLabel,
+                primaryStructCode,
+                primaryStructLabel,
                 g.getNiveauIntervention(),
-                canBatchDaf
+                canBatchDaf,
+                allowedStructCodes,
+                allowedStructLabels,
+                globalScope
         );
     }
 
     public boolean isAdmin(MyAccessResponse access) {
         if (access == null) return false;
-        if (access.profil() == Profil.ADMIN) return true;
-        return access.roleCodes() != null && access.roleCodes().stream().anyMatch(c -> "ADMIN".equalsIgnoreCase(c));
+        if (access.roleCodes() != null && !access.roleCodes().isEmpty()) {
+            return access.roleCodes().stream().anyMatch(c -> "ADMIN".equalsIgnoreCase(c));
+        }
+        return access.profil() == Profil.ADMIN;
     }
 
     /**
      * Retourne true si l'utilisateur dispose d'un périmètre global sur toutes les structures
-     * (Administrateur, ou profil DAF sans structure métier restrictive).
+     * (Administrateur principal, Sous-Admin sans structure restrictive, ou profil DAF transversal).
      */
     public boolean isGlobalStructureScope(MyAccessResponse access) {
         if (access == null) return false;
-        if (isAdmin(access)) return true;
-        boolean hasExplicitStructure = access.structureCode() != null && !access.structureCode().isBlank();
-        if (hasExplicitStructure) return false;
-        boolean isDaf = access.profil() == Profil.DAF
-                || (access.roleCodes() != null && access.roleCodes().stream().anyMatch(c -> "DAF".equalsIgnoreCase(c)));
-        return isDaf;
+        return access.globalStructureScope() || isAdmin(access);
     }
 
     /**
@@ -367,10 +434,10 @@ public class PretRoleService {
     public boolean canAccessStructure(MyAccessResponse access, String targetStructureCode) {
         if (access == null) return false;
         if (isGlobalStructureScope(access)) return true;
-        String userStruct = access.structureCode() != null ? access.structureCode().trim() : "";
+        List<String> allowed = access.allowedStructureCodes() != null ? access.allowedStructureCodes() : List.of();
         String targetStruct = targetStructureCode != null ? targetStructureCode.trim() : "";
-        if (!userStruct.isEmpty()) {
-            return !targetStruct.isEmpty() && userStruct.equalsIgnoreCase(targetStruct);
+        if (!allowed.isEmpty()) {
+            return !targetStruct.isEmpty() && allowed.stream().anyMatch(c -> c.equalsIgnoreCase(targetStruct));
         }
         // Utilisateur métier sans structure rattachée : ne peut jamais accéder aux prestations rattachées à une structure
         return targetStruct.isEmpty();
@@ -388,17 +455,15 @@ public class PretRoleService {
 
     public boolean canSendToDaf(MyAccessResponse access) {
         if (access == null) return false;
-        return computeCanSendToDaf(access.profil(), access.roleCodes(), access.permissions(), access.niveauIntervention());
+        return computeCanSendToDaf(isAdmin(access), access.permissions(), access.niveauIntervention());
     }
 
     private static boolean computeCanSendToDaf(
-            Profil profil,
-            List<String> roleCodes,
+            boolean isSuperAdmin,
             List<String> permissions,
             Integer niveauIntervention
     ) {
-        if (profil == Profil.ADMIN) return true;
-        if (roleCodes != null && roleCodes.stream().anyMatch(c -> "ADMIN".equalsIgnoreCase(c))) return true;
+        if (isSuperAdmin) return true;
         List<String> perms = permissions != null ? permissions : List.of();
         if (niveauIntervention != null) {
             if (niveauIntervention < 2) {
@@ -461,16 +526,26 @@ public class PretRoleService {
                 .orElseThrow(() -> new PretApiException(HttpStatus.NOT_FOUND, "ROLE_NOT_FOUND", "Rôle introuvable."));
         Map<Long, String> permCodeById = permissionRepository.findAllByOrderByDisplayOrderAscIdAsc().stream()
                 .collect(Collectors.toMap(PretPermission::getId, PretPermission::getCode));
-        return toRoleResponse(role, permCodeById);
+        Map<Long, String> roleNameById = roleRepository.findAllByOrderByIdAsc().stream()
+                .collect(Collectors.toMap(PretRole::getId, PretRole::getName, (a, b) -> a));
+        return toRoleResponse(role, permCodeById, roleNameById, loadStructureLabels());
     }
 
-    private RoleResponse toRoleResponse(PretRole role, Map<Long, String> permCodeById) {
+    private RoleResponse toRoleResponse(
+            PretRole role,
+            Map<Long, String> permCodeById,
+            Map<Long, String> roleNameById,
+            Map<String, String> structureLabels
+    ) {
         List<String> perms = rolePermissionRepository.findByRoleId(role.getId()).stream()
                 .map(rp -> permCodeById.get(rp.getPermissionId()))
                 .filter(Objects::nonNull)
                 .distinct()
                 .toList();
         long usersCount = userRoleRepository.countByRoleId(role.getId());
+        String sCode = normalizeStructureCode(role.getStructureCode());
+        String sLabel = sCode != null ? structureLabels.getOrDefault(sCode, sCode) : null;
+        String parentName = role.getParentRoleId() != null ? roleNameById.get(role.getParentRoleId()) : null;
         return new RoleResponse(
                 role.getId(),
                 role.getCode(),
@@ -480,8 +555,28 @@ public class PretRoleService {
                 role.isPermissionsLocked(),
                 role.isActive(),
                 usersCount,
-                perms
+                perms,
+                role.getParentRoleId(),
+                parentName,
+                sCode,
+                sLabel
         );
+    }
+
+    private Map<String, String> loadStructureLabels() {
+        Map<String, String> map = new LinkedHashMap<>();
+        for (ma.gov.finances.fos.backendprestation.pret.model.PretReferentiel item :
+                referentielRepository.findByListCodeOrderByDisplayOrderAscIdAsc(PretReferentielInitializer.LIST_STRUCTURE_METIER)) {
+            if (item.getCode() != null) {
+                map.put(item.getCode().trim().toUpperCase(Locale.ROOT), item.getLabel());
+            }
+        }
+        return map;
+    }
+
+    private static String normalizeStructureCode(String value) {
+        if (value == null || value.isBlank()) return null;
+        return value.trim().toUpperCase(Locale.ROOT);
     }
 
     private void replaceRolePermissionsByCodes(Long roleId, List<String> codes) {

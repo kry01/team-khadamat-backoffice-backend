@@ -2,7 +2,9 @@ package ma.gov.finances.fos.backendprestation.pret.service;
 
 import ma.gov.finances.fos.backendprestation.pret.dto.PretBackofficeDtos.*;
 import ma.gov.finances.fos.backendprestation.pret.exception.PretApiException;
+import ma.gov.finances.fos.backendprestation.pret.model.PretPrestation;
 import ma.gov.finances.fos.backendprestation.pret.model.PretReferentiel;
+import ma.gov.finances.fos.backendprestation.pret.repository.PretPrestationRepository;
 import ma.gov.finances.fos.backendprestation.pret.repository.PretReferentielRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -26,9 +28,14 @@ public class PretReferentielService {
     );
 
     private final PretReferentielRepository repository;
+    private final PretPrestationRepository prestationRepository;
 
-    public PretReferentielService(PretReferentielRepository repository) {
+    public PretReferentielService(
+            PretReferentielRepository repository,
+            PretPrestationRepository prestationRepository
+    ) {
         this.repository = repository;
+        this.prestationRepository = prestationRepository;
     }
 
     public ReferentielCatalogResponse getCatalog() {
@@ -145,7 +152,11 @@ public class PretReferentielService {
         entity.setDisplayOrder(nextOrder);
         entity.setActive(req.active() == null || req.active());
 
-        return toItem(repository.save(entity));
+        PretReferentiel saved = repository.save(entity);
+        if (PretReferentielInitializer.LIST_STRUCTURE_METIER.equals(saved.getListCode()) && req.prestationIds() != null) {
+            syncStructurePrestations(saved.getCode(), req.prestationIds());
+        }
+        return toItem(saved);
     }
 
     @Transactional
@@ -161,7 +172,11 @@ public class PretReferentielService {
         if (req.active() != null) {
             entity.setActive(req.active());
         }
-        return toItem(repository.save(entity));
+        PretReferentiel saved = repository.save(entity);
+        if (PretReferentielInitializer.LIST_STRUCTURE_METIER.equals(saved.getListCode()) && req.prestationIds() != null) {
+            syncStructurePrestations(saved.getCode(), req.prestationIds());
+        }
+        return toItem(saved);
     }
 
     @Transactional
@@ -173,7 +188,35 @@ public class PretReferentielService {
             repository.deleteByListCodeAndParentCode(PretReferentielInitializer.LIST_RULE_VALUE, entity.getCode());
             repository.flush();
         }
+        if (PretReferentielInitializer.LIST_STRUCTURE_METIER.equals(entity.getListCode())) {
+            syncStructurePrestations(entity.getCode(), List.of());
+        }
         repository.delete(entity);
+    }
+
+    private void syncStructurePrestations(String structureCode, List<Long> selectedPrestationIds) {
+        if (structureCode == null || structureCode.isBlank()) return;
+        String targetCode = structureCode.trim().toUpperCase(Locale.ROOT);
+        Set<Long> selectedSet = selectedPrestationIds == null
+                ? Set.of()
+                : selectedPrestationIds.stream().filter(Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+
+        List<PretPrestation> all = prestationRepository.findAll();
+        List<PretPrestation> modified = new ArrayList<>();
+        for (PretPrestation p : all) {
+            boolean shouldBelong = selectedSet.contains(p.getId());
+            boolean currentlyBelongs = p.getStructureCode() != null && targetCode.equalsIgnoreCase(p.getStructureCode().trim());
+            if (shouldBelong && !currentlyBelongs) {
+                p.setStructureCode(targetCode);
+                modified.add(p);
+            } else if (!shouldBelong && currentlyBelongs) {
+                p.setStructureCode(null);
+                modified.add(p);
+            }
+        }
+        if (!modified.isEmpty()) {
+            prestationRepository.saveAll(modified);
+        }
     }
 
     private String generateNextCode(String listCode) {
