@@ -90,6 +90,15 @@ public class PretPrestationService {
             throw new PretApiException(HttpStatus.CONFLICT, "DUPLICATE_PRESTATION_CODE",
                     "Une prestation avec le code '" + normalizedCode + "' existe déjà.");
         }
+        String normalizedPrefix = normalizeDossierPrefix(request.dossierPrefix());
+        if (normalizedPrefix != null && prestationRepository.existsByDossierPrefixIgnoreCase(normalizedPrefix)) {
+            throw new PretApiException(HttpStatus.CONFLICT, "DUPLICATE_DOSSIER_PREFIX",
+                    "Le préfixe de numérotation '" + normalizedPrefix + "' est déjà utilisé par une autre prestation.");
+        }
+        if (request.dossierStartNumber() != null && request.dossierStartNumber() < 1) {
+            throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_START_NUMBER",
+                    "Le numéro de départ doit être supérieur ou égal à 1.");
+        }
 
         PretPrestation entity = new PretPrestation();
         int requestedOrder = (request.displayOrder() != null && request.displayOrder() > 0)
@@ -145,6 +154,15 @@ public class PretPrestationService {
                     throw new PretApiException(HttpStatus.CONFLICT, "DUPLICATE_PRESTATION_CODE",
                             "Une prestation avec le code '" + normalizedCode + "' existe déjà.");
                 });
+        String normalizedPrefix = normalizeDossierPrefix(request.dossierPrefix());
+        if (normalizedPrefix != null && prestationRepository.existsByDossierPrefixIgnoreCaseAndIdNot(normalizedPrefix, id)) {
+            throw new PretApiException(HttpStatus.CONFLICT, "DUPLICATE_DOSSIER_PREFIX",
+                    "Le préfixe de numérotation '" + normalizedPrefix + "' est déjà utilisé par une autre prestation.");
+        }
+        if (request.dossierStartNumber() != null && request.dossierStartNumber() < 1) {
+            throw new PretApiException(HttpStatus.BAD_REQUEST, "INVALID_START_NUMBER",
+                    "Le numéro de départ doit être supérieur ou égal à 1.");
+        }
 
         int requestedOrder = (request.displayOrder() != null && request.displayOrder() > 0)
                 ? request.displayOrder()
@@ -393,6 +411,13 @@ public class PretPrestationService {
         entity.setDisplayOrder(request.displayOrder() != null && request.displayOrder() > 0 ? request.displayOrder() : 1);
         entity.setActive(request.active());
 
+        String normalizedPrefix = normalizeDossierPrefix(request.dossierPrefix());
+        entity.setDossierPrefix(normalizedPrefix);
+        int startNum = request.dossierStartNumber() != null && request.dossierStartNumber() >= 1
+                ? request.dossierStartNumber()
+                : (entity.getDossierStartNumber() != null && entity.getDossierStartNumber() >= 1 ? entity.getDossierStartNumber() : 1);
+        entity.setDossierStartNumber(startNum);
+
         if (access != null && !roleService.isGlobalStructureScope(access)) {
             List<String> allowed = access.allowedStructureCodes() != null ? access.allowedStructureCodes() : List.of();
             String requestedSc = blankToNull(request.structureCode());
@@ -491,8 +516,18 @@ public class PretPrestationService {
                 demandesCount,
                 deletable,
                 scUpper,
-                sLabel
+                sLabel,
+                p.getDossierPrefix(),
+                p.getDossierStartNumber() != null ? p.getDossierStartNumber() : 1,
+                p.getDossierLastSequence()
         );
+    }
+
+    private static String normalizeDossierPrefix(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String cleaned = raw.trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9_-]", "");
+        if (cleaned.isEmpty()) return null;
+        return cleaned.length() > 20 ? cleaned.substring(0, 20) : cleaned;
     }
 
     private static String blankToNull(String value) {

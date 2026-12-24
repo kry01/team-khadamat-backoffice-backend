@@ -2,6 +2,10 @@ package ma.gov.finances.fos.backendprestation.controller;
 
 import ma.gov.finances.fos.backendprestation.exception.ElementNotFoundException;
 import ma.gov.finances.fos.backendprestation.model.Adherent;
+import ma.gov.finances.fos.backendprestation.model.PositionAdherent;
+import ma.gov.finances.fos.backendprestation.model.SituationAdherent;
+import ma.gov.finances.fos.backendprestation.repository.PositionAdherentRepository;
+import ma.gov.finances.fos.backendprestation.repository.SituationAdherentRepository;
 import ma.gov.finances.fos.backendprestation.service.AdherentService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -14,9 +18,29 @@ import java.util.List;
 @RequestMapping("/api/adherents")
 public class AdherentController {
     private final AdherentService adherentService;
+    private final PositionAdherentRepository positionAdherentRepository;
+    private final SituationAdherentRepository situationAdherentRepository;
 
-    public AdherentController(AdherentService adherentService) {
+    public AdherentController(
+            AdherentService adherentService,
+            PositionAdherentRepository positionAdherentRepository,
+            SituationAdherentRepository situationAdherentRepository
+    ) {
         this.adherentService = adherentService;
+        this.positionAdherentRepository = positionAdherentRepository;
+        this.situationAdherentRepository = situationAdherentRepository;
+    }
+
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/positions")
+    public ResponseEntity<List<PositionAdherent>> getPositions() {
+        return ResponseEntity.ok(positionAdherentRepository.findAll());
+    }
+
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/situations")
+    public ResponseEntity<List<SituationAdherent>> getSituations() {
+        return ResponseEntity.ok(situationAdherentRepository.findAll());
     }
 
     @PreAuthorize("isAuthenticated()")

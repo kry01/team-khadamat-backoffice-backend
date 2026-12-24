@@ -367,7 +367,10 @@ public final class PretBackofficeDtos {
             long demandesCount,
             boolean deletable,
             String structureCode,
-            String structureLabel
+            String structureLabel,
+            String dossierPrefix,
+            Integer dossierStartNumber,
+            Integer dossierLastSequence
     ) {}
 
     public record SavePrestationRequest(
@@ -385,7 +388,9 @@ public final class PretBackofficeDtos {
             @Size(max = 80) String badgeAr,
             Integer displayOrder,
             boolean active,
-            @Size(max = 60) String structureCode
+            @Size(max = 60) String structureCode,
+            @Size(max = 20) String dossierPrefix,
+            Integer dossierStartNumber
     ) {}
 
     public record CreateVersionRequest(

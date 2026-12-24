@@ -75,6 +75,18 @@ public class PretPrestation {
     @Column(name = "structure_code", length = 60)
     private String structureCode;
 
+    /** Préfixe de numérotation automatique des dossiers (ex: PS, PL). */
+    @Column(name = "prefixe_dossier", length = 20)
+    private String dossierPrefix;
+
+    /** Numéro de départ de la séquence de numérotation (reprise ancien système, >= 1). */
+    @Column(name = "numero_depart_dossier")
+    private Integer dossierStartNumber = 1;
+
+    /** Dernier numéro séquentiel attribué définitivement pour cette prestation (jamais réutilisé). */
+    @Column(name = "dernier_numero_dossier")
+    private Integer dossierLastSequence;
+
     @Column(name = "date_creation", nullable = false)
     private LocalDateTime createdAtUtc = LocalDateTime.now(ZoneOffset.UTC);
 }

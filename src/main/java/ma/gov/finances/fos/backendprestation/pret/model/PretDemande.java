@@ -20,7 +20,10 @@ import java.time.ZoneOffset;
 @Table(
         name = "pret_demande",
         schema = "dbo",
-        indexes = @Index(name = "idx_pret_demande_matricule", columnList = "matricule")
+        indexes = {
+                @Index(name = "idx_pret_demande_matricule", columnList = "matricule"),
+                @Index(name = "idx_pret_demande_numero_dossier", columnList = "numero_dossier")
+        }
 )
 public class PretDemande {
     @Id

@@ -12,4 +12,6 @@ public interface PretPrestationRepository extends JpaRepository<PretPrestation, 
     List<PretPrestation> findAllByOrderByDisplayOrderAscIdAsc();
     Optional<PretPrestation> findByCodeIgnoreCase(String code);
     boolean existsByCodeIgnoreCase(String code);
+    boolean existsByDossierPrefixIgnoreCase(String dossierPrefix);
+    boolean existsByDossierPrefixIgnoreCaseAndIdNot(String dossierPrefix, Long id);
 }

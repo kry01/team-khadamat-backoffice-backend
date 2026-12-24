@@ -6,6 +6,7 @@ import ma.gov.finances.fos.backendprestation.exception.ElementNotFoundException;
 import ma.gov.finances.fos.backendprestation.model.Adherent;
 import ma.gov.finances.fos.backendprestation.model.SituationAdherent;
 import ma.gov.finances.fos.backendprestation.repository.AdherentRepository;
+import ma.gov.finances.fos.backendprestation.repository.PositionAdherentRepository;
 import ma.gov.finances.fos.backendprestation.repository.SituationAdherentRepository;
 import org.springframework.stereotype.Service;
 
@@ -17,10 +18,16 @@ import java.util.List;
 public class AdherentServiceImpl implements AdherentService {
     private final AdherentRepository adherentRepository;
     private final SituationAdherentRepository situationAdherentRepository;
+    private final PositionAdherentRepository positionAdherentRepository;
 
-    public AdherentServiceImpl(AdherentRepository adherentRepository, SituationAdherentRepository situationAdherentRepository) {
+    public AdherentServiceImpl(
+            AdherentRepository adherentRepository,
+            SituationAdherentRepository situationAdherentRepository,
+            PositionAdherentRepository positionAdherentRepository
+    ) {
         this.adherentRepository = adherentRepository;
         this.situationAdherentRepository = situationAdherentRepository;
+        this.positionAdherentRepository = positionAdherentRepository;
     }
 
     @Override
@@ -40,13 +47,23 @@ public class AdherentServiceImpl implements AdherentService {
     public Adherent updateAdherent(Long id, Adherent adherent) throws ElementNotFoundException {
         getAdherentById(id);
         adherent.setId(id);
+        attachPosition(adherent);
         return adherentRepository.save(adherent);
     }
 
     @Override
     public Adherent saveAdherent(Adherent adherent) {
-
+        attachPosition(adherent);
         return adherentRepository.save(adherent);
+    }
+
+    private void attachPosition(Adherent adherent) {
+        if (adherent.getPosition() != null && adherent.getPosition().getPos() != null) {
+            positionAdherentRepository.findById(adherent.getPosition().getPos())
+                    .ifPresentOrElse(adherent::setPosition, () -> adherent.setPosition(null));
+        } else {
+            adherent.setPosition(null);
+        }
     }
 
     @Override
